@@ -20,16 +20,6 @@ function kindLabel(n: GraphNode): string {
   return n.kind === 'person' ? 'person' : n.type === 'tv' ? 'TV' : 'movie'
 }
 
-/** "A —[Actor]— Title —[Director]— B" */
-function pathText(g: Graph, path: NodeId[] | null): string {
-  if (!path) return '(no path)'
-  let out = label(g.nodes.get(path[0])!)
-  for (let i = 1; i < path.length; i++) {
-    out += ` —[${describeEdge(g, path[i - 1], path[i])}]— ${label(g.nodes.get(path[i])!)}`
-  }
-  return `${out}  (${titleHops(path)} titles)`
-}
-
 type Mode = 'random' | 'daily'
 
 interface Game {
@@ -165,23 +155,75 @@ function ActorCard(handle: Handle<{ g: Graph; id: NodeId }>) {
   }
 }
 
+interface PathRow { path: NodeId[]; tags: string[] }
+
+/**
+ * Collapse the three result paths into as few rows as possible. A path counts as "shortest"
+ * if it has the minimum number of titles, even if BFS found a different route of that length.
+ */
+function resultRows(g: Graph, yours: NodeId[], best: NodeId[], bestActors: NodeId[] | null): PathRow[] {
+  const allCast = (p: NodeId[]) => p.every((id, i) => i === 0 || castOnly(g.adj.get(p[i - 1])!.get(id)!))
+  const rows: PathRow[] = [{ path: yours, tags: ['Your path'] }]
+  const place = (path: NodeId[], tag: string, qualifies: (p: NodeId[]) => boolean) => {
+    const row = rows.find((r) => qualifies(r.path))
+    if (row) row.tags.push(tag)
+    else rows.push({ path, tags: [tag] })
+  }
+  place(best, 'Shortest', (p) => titleHops(p) === titleHops(best))
+  if (bestActors) {
+    place(bestActors, 'Shortest (actors only)', (p) => allCast(p) && titleHops(p) === titleHops(bestActors))
+  }
+  return rows
+}
+
 function Result(handle: Handle<{ g: Graph; game: Game }>) {
   return () => {
     const { g, game } = handle.props
     const yours = game.yourPath!
     const best = shortestPath(g, game.a, game.b)!
     const bestActors = shortestPath(g, game.a, game.b, { edgeOk: castOnly })
+    const rows = resultRows(g, yours, best, bestActors)
     return (
       <section class="result">
-        <h2>🎉 Connected!</h2>
+        <h2>🎉 Connected in {plural(titleHops(yours), 'title')}!</h2>
         <p>
-          {plural(game.guesses, 'guess')} ({plural(game.misses, 'miss')}), {plural(game.hints, 'hint')}.
-          {titleHops(yours) === titleHops(best) ? " That's the shortest possible!" : ''}
+          {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')} · {plural(game.hints, 'hint')}
+          {rows[0].tags.includes('Shortest') ? " · That's the shortest possible!" : ''}
         </p>
-        <p><b>Your path:</b> {pathText(g, yours)}</p>
-        <p><b>Shortest path:</b> {pathText(g, best)}</p>
-        <p><b>Shortest path (actors only):</b> {pathText(g, bestActors)}</p>
+        {rows.map((row) => (
+          <div class="path-row" key={row.tags.join()}>
+            <div class="path-tags">
+              {row.tags.join(' · ')} <span class="hops">({plural(titleHops(row.path), 'title')})</span>
+            </div>
+            <PathChain g={g} path={row.path} />
+          </div>
+        ))}
       </section>
+    )
+  }
+}
+
+/** A path as a row of chips: person pills and title boxes, job shown only on crew links. */
+function PathChain(handle: Handle<{ g: Graph; path: NodeId[] }>) {
+  return () => {
+    const { g, path } = handle.props
+    return (
+      <div class="chain">
+        {path.map((id, i) => {
+          const n = g.nodes.get(id)!
+          const job = i > 0 ? describeEdge(g, path[i - 1], id) : ''
+          const cls = n.kind === 'person' ? 'chip person' : `chip title ${n.type}`
+          return (
+            <>
+              {i > 0 && <span class="link">{job && job !== 'Actor' ? <small>{job}</small> : null}→</span>}
+              <span class={cls}>
+                {n.name}
+                {n.kind === 'title' && n.year ? <small> {n.year}</small> : null}
+              </span>
+            </>
+          )
+        })}
+      </div>
     )
   }
 }
