@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prototypeDataset } from './dataset.ts'
 import {
-  buildGraph, castOnly, hint, knownFor, personId as p, pickPair, search, seededRandom, shortestPath, titleHops, titleId as t,
+  buildGraph, castOnly, knownFor, personId as p, pickPair, search, seededRandom, shortestPath, titleHops, titleId as t,
 } from './graph.ts'
 
 const g = buildGraph(prototypeDataset())
@@ -46,18 +46,6 @@ test('search ranks prefix matches first and excludes board', () => {
   const names = search(g, 'the', new Set([t('The Matrix')])).map((n) => n.name)
   assert.ok(!names.includes('The Matrix'))
   assert.ok(names[0].toLowerCase().startsWith('the'))
-})
-
-test('hint gives the next step from the A side toward the B side', () => {
-  const a = p('Keanu Reeves'), b = p('George Clooney')
-  const board = new Set([a, b])
-  const first = hint(g, a, b, board)!
-  assert.ok([t('Speed'), t('Gravity')].includes(first), first)
-  // Follow hints all the way: should connect in exactly the shortest number of steps.
-  let steps = 0
-  for (let h = first; h; h = hint(g, a, b, board)!) { board.add(h); steps++ }
-  assert.equal(steps, shortestPath(g, a, b)!.length - 2)
-  assert.equal(hint(g, a, b, board), null)
 })
 
 test('seeded pairs are deterministic (daily puzzle)', () => {

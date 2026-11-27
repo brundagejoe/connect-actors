@@ -4,37 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Connect Actors</title>
-  <style>
-    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; }
-    .actors { display: flex; gap: 16px; justify-content: space-between; align-items: center; }
-    .actor { text-align: center; flex: 1; }
-    .pic { width: 120px; height: 160px; margin: 0 auto 8px; background: #ddd; display: flex;
-           align-items: center; justify-content: center; font-size: 36px; object-fit: cover; }
-    .combo { position: relative; }
-    .combo input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; }
-    .suggestions { position: absolute; left: 0; right: 0; bottom: 100%; margin: 0; padding: 0;
-                   list-style: none; background: #fff; border: 1px solid #999; }
-    .suggestions li { padding: 6px 8px; cursor: pointer; }
-    .suggestions li[aria-selected="true"], .suggestions li:hover { background: #def; }
-    .result { border: 2px solid green; padding: 8px 12px; margin: 16px 0; }
-    .board-graph { width: 100%; height: auto; border: 1px solid #ccc; display: block; }
-    .legend { font-size: 13px; color: #555; }
-    .swatch { display: inline-block; width: 10px; height: 10px; border: 1px solid #333; vertical-align: middle; }
-    .swatch.round { border-radius: 50%; }
-    .known { color: #777; }
-    .path-row { margin: 10px 0; }
-    .path-tags { font-size: 13px; font-weight: bold; margin-bottom: 4px; }
-    .hops { font-weight: normal; color: #666; }
-    .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-    .chip { padding: 2px 8px; border: 1px solid #333; font-size: 14px; white-space: nowrap; }
-    .chip small { color: #555; }
-    .chip.person { background: #8ab4f8; border-radius: 999px; }
-    .chip.title.movie { background: #f28b82; border-radius: 3px; }
-    .chip.title.tv { background: #c5a3f5; border-radius: 3px; }
-    .link { display: inline-flex; flex-direction: column; align-items: center; color: #666; line-height: 1; }
-    .link small { font-size: 10px; }
-    .message { min-height: 1.2em; color: #a33; }
-  </style>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600;700&family=Source+Serif+4:opsz,wght@8..60,400;8..60,500&display=swap">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><circle cx='7' cy='16' r='5' fill='%23141413'/><circle cx='25' cy='16' r='5' fill='%23141413'/><path d='M12 16h8' stroke='%23c96442' stroke-width='3'/></svg>">
 </head>
 <body>
   <div id="app"></div>

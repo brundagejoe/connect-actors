@@ -1,3 +1,4 @@
+import './styles.css'
 import { createRoot } from 'remix/component'
 import { App } from './App.tsx'
 import { loadDataset } from './dataset.ts'

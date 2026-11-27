@@ -1,9 +1,9 @@
 import { on, ref } from 'remix/component'
-import type { Handle } from 'remix/component'
+import type { Handle, RemixNode } from 'remix/component'
 import { imageUrl } from './dataset.ts'
 import type { Dataset } from './dataset.ts'
 import {
-  castOnly, describeEdge, hint, knownFor, pickPair, search, seededRandom, shortestPath, titleHops, touchesBoard,
+  castOnly, describeEdge, knownFor, pickPair, search, seededRandom, shortestPath, titleHops, touchesBoard,
 } from './graph.ts'
 import type { Graph, GraphNode, NodeId } from './graph.ts'
 import { BoardGraph } from './BoardGraph.tsx'
@@ -31,7 +31,6 @@ interface Game {
   board: Set<NodeId>
   guesses: number
   misses: number
-  hints: number
   yourPath: NodeId[] | null
 }
 
@@ -46,7 +45,7 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
 
   function newGame(mode: Mode): Game {
     const [a, b] = pickPair(g, mode === 'daily' ? seededRandom(`daily:${today()}`) : Math.random)
-    return { n: ++gameCount, mode, a, b, board: new Set([a, b]), guesses: 0, misses: 0, hints: 0, yourPath: null }
+    return { n: ++gameCount, mode, a, b, board: new Set([a, b]), guesses: 0, misses: 0, yourPath: null }
   }
 
   let game = newGame(modeFromUrl())
@@ -77,55 +76,64 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
     handle.update()
   }
 
-  function useHint() {
-    const id = hint(g, game.a, game.b, game.board)
-    if (!id) return
-    game.hints++
-    add(id)
-    message = game.yourPath ? '' : `Hint: added ${label(node(id))}.`
-    handle.update()
-  }
-
   return () => {
     const won = game.yourPath !== null
+    const nameA = node(game.a).name
+    const nameB = node(game.b).name
     return (
-      <main>
-        <h1>Connect Actors</h1>
-        <p>
-          <button type="button" mix={on('click', () => start('random'))}>New random pair</button>{' '}
-          <button type="button" mix={on('click', () => start('daily'))}>Today's puzzle</button>{' '}
-          {game.mode === 'daily' && <b>Daily puzzle · {today()}</b>}
-        </p>
+      <div class="page">
+        <header class="site-header">
+          <span class="wordmark">Connect Actors</span>
+          <nav class="pills">
+            <button type="button" class="pill" aria-pressed={game.mode === 'random'}
+              mix={on('click', () => start('random'))}>New random pair</button>
+            <button type="button" class="pill" aria-pressed={game.mode === 'daily'}
+              mix={on('click', () => start('daily'))}>Today's puzzle</button>
+          </nav>
+        </header>
 
-        <div class="actors">
-          <ActorCard g={g} id={game.a} />
-          <div>↔</div>
-          <ActorCard g={g} id={game.b} />
-        </div>
+        <main>
+          <h1 class="hero">
+            <span class="hero-lead">Connect {nameA} to {nameB}.</span>{' '}
+            Name the movies, shows, and people that link them, in as few steps as you can.
+          </h1>
+          {game.mode === 'daily' && <p class="eyebrow">Daily puzzle · {today()}</p>}
 
-        <h2>Your board</h2>
-        {game.board.size === 2 && (
-          <p>Nothing yet. Name a movie, show, or person connected to either actor.</p>
-        )}
-        <BoardGraph key={game.n} g={g} a={game.a} b={game.b} board={game.board} path={game.yourPath} />
-        <p class="legend">
-          <span class="swatch" style={{ background: '#f28b82' }} /> movie{' '}
-          <span class="swatch" style={{ background: '#c5a3f5' }} /> TV{' '}
-          <span class="swatch round" style={{ background: '#8ab4f8' }} /> person
-          {' · '}{plural(game.guesses, 'guess')}, {plural(game.misses, 'miss')}, {plural(game.hints, 'hint')}
-        </p>
+          <div class="actors">
+            <ActorCard g={g} id={game.a} />
+            <div class="versus" aria-hidden="true">→</div>
+            <ActorCard g={g} id={game.b} />
+          </div>
 
-        {won && <Result g={g} game={game} />}
+          <SectionLabel>
+            Your board
+            <span class="stats">
+              {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}
+            </span>
+          </SectionLabel>
 
-        <p class="message" role="status">{message}</p>
-        {!won && (
-          <>
-            <GuessBox g={g} exclude={game.board} onChoose={choose} />
-            <p><button type="button" mix={on('click', useHint)}>Hint (adds one step)</button></p>
-          </>
-        )}
+          <div class="card graph-card">
+            {game.board.size === 2 && (
+              <p class="empty">Nothing yet. Name a movie, show, or person connected to either actor.</p>
+            )}
+            <BoardGraph key={game.n} g={g} a={game.a} b={game.b} board={game.board} path={game.yourPath} />
+            <p class="legend">
+              <span class="swatch movie" /> Movie <span class="swatch tv" /> TV
+              <span class="swatch person" /> Person <span class="swatch end" /> Your actors
+            </p>
+          </div>
 
-        <footer>
+          {won && <Result g={g} game={game} />}
+
+          {!won && (
+            <div class="guess-area">
+              <GuessBox g={g} exclude={game.board} onChoose={choose} />
+            </div>
+          )}
+          <p class="message" role="status">{message}</p>
+        </main>
+
+        <footer class="site-footer">
           {data.source === 'tmdb' ? (
             <p>
               Data and images from <a href="https://www.themoviedb.org/">TMDB</a>. This product uses the
@@ -136,9 +144,14 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
             <p>Using the small built-in prototype dataset.</p>
           )}
         </footer>
-      </main>
+      </div>
     )
   }
+}
+
+/** Small bold label between hairline rules. */
+function SectionLabel(handle: Handle<{ children?: RemixNode }>) {
+  return () => <div class="section-label">{handle.props.children}</div>
 }
 
 function ActorCard(handle: Handle<{ g: Graph; id: NodeId }>) {
@@ -147,9 +160,9 @@ function ActorCard(handle: Handle<{ g: Graph; id: NodeId }>) {
     const src = imageUrl(n.image)
     const initials = n.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')
     return (
-      <div class="actor">
-        {src ? <img class="pic" src={src} alt={n.name} /> : <div class="pic">{initials}</div>}
-        <div>{n.name}</div>
+      <div class="card actor">
+        {src ? <img class="pic" src={src} alt="" /> : <div class="pic">{initials}</div>}
+        <div class="actor-name">{n.name}</div>
       </div>
     )
   }
@@ -184,10 +197,10 @@ function Result(handle: Handle<{ g: Graph; game: Game }>) {
     const bestActors = shortestPath(g, game.a, game.b, { edgeOk: castOnly })
     const rows = resultRows(g, yours, best, bestActors)
     return (
-      <section class="result">
-        <h2>🎉 Connected in {plural(titleHops(yours), 'title')}!</h2>
-        <p>
-          {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')} · {plural(game.hints, 'hint')}
+      <section class="card result">
+        <h2 class="result-title">Connected in {plural(titleHops(yours), 'title')}.</h2>
+        <p class="result-sub">
+          {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}
           {rows[0].tags.includes('Shortest') ? " · That's the shortest possible!" : ''}
         </p>
         {rows.map((row) => (

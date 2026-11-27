@@ -99,30 +99,6 @@ export function shortestPath(g: Graph, start: NodeId, goal: NodeId, opts: PathOp
   return shortestPathFrom(g, [start], (id) => id === goal, opts)
 }
 
-/** All nodes reachable from `start` using only nodes in `within`. */
-export function component(g: Graph, start: NodeId, within: Set<NodeId>): Set<NodeId> {
-  const seen = new Set([start])
-  const queue = [start]
-  for (let i = 0; i < queue.length; i++) {
-    for (const nb of g.adj.get(queue[i])!.keys()) {
-      if (within.has(nb) && !seen.has(nb)) { seen.add(nb); queue.push(nb) }
-    }
-  }
-  return seen
-}
-
-/**
- * Hint: the next node to add, on a shortest route from what's already connected
- * to A to what's already connected to B. Null when they're already connected.
- */
-export function hint(g: Graph, a: NodeId, b: NodeId, board: Set<NodeId>): NodeId | null {
-  const fromA = component(g, a, board)
-  if (fromA.has(b)) return null
-  const toB = component(g, b, board)
-  const path = shortestPathFrom(g, fromA, (id) => toB.has(id))
-  return path?.find((id) => !board.has(id)) ?? null
-}
-
 /** Edge filter: the person acted in the title. */
 export const castOnly = (edges: Edge[]) => edges.some((e) => e.role === 'cast')
 

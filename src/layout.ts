@@ -13,8 +13,8 @@ export interface LayoutOptions {
 }
 
 export class ForceLayout {
-  readonly width: number
-  readonly height: number
+  width: number
+  height: number
   private linkLength: number
   private bodies = new Map<string, Body>()
   private edges: [string, string][] = []
@@ -28,6 +28,20 @@ export class ForceLayout {
     this.width = opts.width
     this.height = opts.height
     this.linkLength = opts.linkLength ?? 110
+  }
+
+  /**
+   * Change the canvas size (e.g. the container was resized). Positions scale with it so the
+   * picture keeps its shape, then the simulation reheats a little to tidy up.
+   */
+  resize(width: number, height: number, linkLength = this.linkLength) {
+    const sx = width / this.width, sy = height / this.height
+    for (const b of this.bodies.values()) { b.x *= sx; b.y *= sy }
+    this.width = width
+    this.height = height
+    this.linkLength = linkLength
+    this.computeTargets()
+    this.alpha = Math.max(this.alpha, 0.3)
   }
 
   get settled() { return this.alpha < 0.005 }

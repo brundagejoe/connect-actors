@@ -35,4 +35,3 @@ deploy and weekly.
 
 - **New random pair**: two random well-known actors.
 - **Today's puzzle** (`#daily`): the same pair for everyone on a given UTC date.
-- **Hint**: adds the next step of a shortest route to your board.
