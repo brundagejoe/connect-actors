@@ -55,6 +55,7 @@ export function buildGraph(data: Dataset): Graph {
     const tid = titleId(t.id)
     addNode({ id: tid, kind: 'title', name: t.name, type: t.type, year: t.year, image: t.img, rank })
     for (const pid of t.cast) link(addPerson(pid), tid, { role: 'cast', job: 'Actor' })
+    for (const pid of t.guests ?? []) link(addPerson(pid), tid, { role: 'cast', job: 'Guest star' })
     for (const [pid, job] of t.crew) link(addPerson(pid), tid, { role: 'crew', job })
   }
   return { nodes, adj }
@@ -107,10 +108,10 @@ export function isActor(g: Graph, id: NodeId): boolean {
   return false
 }
 
-/** How many titles in the dataset this person acted in. */
+/** How many titles this person has a regular (non-guest) acting credit on. */
 export function castCredits(g: Graph, id: NodeId): number {
   let n = 0
-  for (const edges of g.adj.get(id)!.values()) if (castOnly(edges)) n++
+  for (const edges of g.adj.get(id)!.values()) if (edges.some((e) => e.role === 'cast' && e.job === 'Actor')) n++
   return n
 }
 

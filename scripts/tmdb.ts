@@ -79,8 +79,20 @@ const EXCLUDED_TV_GENRES = [10763, 10764, 10767]
 
 const year = (date?: string) => (date ? Number(date.slice(0, 4)) || undefined : undefined)
 
-/** Archive footage and uncredited cameos would create misleading links. */
-const realRole = (character?: string) => !/archive footage|uncredited/i.test(character ?? '')
+/**
+ * Archive footage would create misleading links (the person was never there). Uncredited
+ * appearances are kept: they're real (e.g. Brad Pitt's uncredited guest spot on Friends).
+ */
+const realRole = (character?: string) => !/archive footage/i.test(character ?? '')
+
+interface Raw {
+  title: Omit<DatasetTitle, 'cast' | 'crew' | 'guests'>
+  /** Top-billed cast: always kept. */
+  main: string[]
+  /** Lower-billed cast / TV guest stars: kept only if the person appears in another title. */
+  extra: string[]
+  crew: [string, string][]
+}
 
 export async function buildDataset(api: FetchJson, opts: BuildOptions = {}): Promise<Dataset> {
   const { moviePages = 100, tvPages = 25, castLimit = 15, log = () => {} } = opts
@@ -112,31 +124,59 @@ export async function buildDataset(api: FetchJson, opts: BuildOptions = {}): Pro
     if (++done % 250 === 0) log(`  ${done}/${movieIds.length + tvIds.length}`)
   }
 
-  const movies = await Promise.all(movieIds.map(async (id): Promise<DatasetTitle> => {
+  const movies = await Promise.all(movieIds.map(async (id): Promise<Raw> => {
     const m = await api(`/movie/${id}`, { append_to_response: 'credits' })
     progress()
-    const cast = (m.credits?.cast ?? [])
-      .filter((c: any) => c.order < castLimit && realRole(c.character))
-      .map(addPerson)
+    const cast = (m.credits?.cast ?? []).filter((c: any) => realRole(c.character))
     const crew: [string, string][] = []
     for (const c of m.credits?.crew ?? []) {
       const job = CREW_JOBS[c.job]
       if (job && !crew.some(([pid, j]) => pid === String(c.id) && j === job)) crew.push([addPerson(c), job])
     }
-    return { id: `m${id}`, name: m.title, type: 'movie', year: year(m.release_date), img: m.poster_path ?? undefined, cast, crew }
+    return {
+      title: { id: `m${id}`, name: m.title, type: 'movie', year: year(m.release_date), img: m.poster_path ?? undefined },
+      main: cast.filter((c: any) => c.order < castLimit).map(addPerson),
+      extra: cast.filter((c: any) => c.order >= castLimit).map(addPerson),
+      crew,
+    }
   }))
 
-  const shows = await Promise.all(tvIds.map(async (id): Promise<DatasetTitle> => {
+  const shows = await Promise.all(tvIds.map(async (id): Promise<Raw> => {
     const s = await api(`/tv/${id}`, { append_to_response: 'aggregate_credits' })
     progress()
     const cast = (s.aggregate_credits?.cast ?? [])
-      .slice()
+      .filter((c: any) => (c.roles ?? []).some((r: any) => realRole(r.character)) || !c.roles?.length)
       .sort((x: any, y: any) => x.order - y.order)
-      .slice(0, castLimit)
-      .map(addPerson)
-    const crew: [string, string][] = (s.created_by ?? []).map((c: any) => [addPerson(c), 'Creator'])
-    return { id: `tv${id}`, name: s.name, type: 'tv', year: year(s.first_air_date), img: s.poster_path ?? undefined, cast, crew }
+    return {
+      title: { id: `tv${id}`, name: s.name, type: 'tv', year: year(s.first_air_date), img: s.poster_path ?? undefined },
+      main: cast.slice(0, castLimit).map(addPerson),
+      extra: cast.slice(castLimit).map(addPerson),
+      crew: (s.created_by ?? []).map((c: any) => [addPerson(c), 'Creator'] as [string, string]),
+    }
   }))
 
-  return { source: 'tmdb', generatedAt: new Date().toISOString(), people, titles: [...movies, ...shows] }
+  // How many titles each person is credited on (any kind of credit).
+  const titleCount = new Map<string, number>()
+  for (const r of [...movies, ...shows]) {
+    for (const pid of new Set([...r.main, ...r.extra, ...r.crew.map(([p]) => p)])) {
+      titleCount.set(pid, (titleCount.get(pid) ?? 0) + 1)
+    }
+  }
+  const linksElsewhere = (pid: string) => (titleCount.get(pid) ?? 0) >= 2
+
+  const titles: DatasetTitle[] = []
+  for (const r of movies) {
+    // Small movie roles count as ordinary acting credits.
+    titles.push({ ...r.title, cast: [...r.main, ...r.extra.filter(linksElsewhere)], crew: r.crew })
+  }
+  for (const r of shows) {
+    const guests = r.extra.filter(linksElsewhere)
+    titles.push({ ...r.title, cast: r.main, crew: r.crew, ...(guests.length ? { guests } : {}) })
+  }
+
+  // Drop people who ended up with no credits at all.
+  const used = new Set(titles.flatMap((t) => [...t.cast, ...(t.guests ?? []), ...t.crew.map(([p]) => p)]))
+  for (const pid of Object.keys(people)) if (!used.has(pid)) delete people[pid]
+
+  return { source: 'tmdb', generatedAt: new Date().toISOString(), people, titles }
 }

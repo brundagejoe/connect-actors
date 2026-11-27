@@ -20,6 +20,8 @@ export interface DatasetTitle {
   img?: string
   /** Person ids, in billing order. */
   cast: string[]
+  /** TV guest stars / recurring cast beyond the main cast (person ids). */
+  guests?: string[]
   /** [person id, job] */
   crew: [string, string][]
 }

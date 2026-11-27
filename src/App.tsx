@@ -10,8 +10,7 @@ import { BoardGraph } from './BoardGraph.tsx'
 
 function label(n: GraphNode): string {
   if (n.kind === 'person') return n.name
-  const bits = [n.year, n.type === 'tv' ? 'TV' : null].filter(Boolean)
-  return bits.length ? `${n.name} (${bits.join(', ')})` : n.name
+  return n.year ? `${n.name} (${n.year})` : n.name
 }
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`

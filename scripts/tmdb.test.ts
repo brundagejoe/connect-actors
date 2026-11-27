@@ -26,35 +26,51 @@ const fake: FetchJson = async (path, params = {}) => {
   }
   if (path === '/movie/2') return {
     title: 'Movie Two', release_date: '', credits: {
-      cast: [{ id: 103, name: 'Bob Actor', order: 0, popularity: 5 }],
+      cast: [
+        { id: 103, name: 'Bob Actor', order: 0, popularity: 5 },
+        { id: 104, name: 'Guest Gal', order: 20, character: 'Waitress' }, // small role, but also guests on the show
+      ],
       crew: [{ id: 200, name: 'Dee Rector', job: 'Director' }],
     },
   }
   if (path === '/tv/10') return {
     name: 'Show', first_air_date: '2008-01-20', created_by: [{ id: 300, name: 'Cree Ator' }],
-    aggregate_credits: { cast: [{ id: 103, name: 'Bob Actor', order: 1 }, { id: 100, name: 'Ann Actor', order: 0 }] },
+    aggregate_credits: {
+      cast: [
+        { id: 103, name: 'Bob Actor', order: 1 },
+        { id: 100, name: 'Ann Actor', order: 0 },
+        { id: 104, name: 'Guest Gal', order: 40, roles: [{ character: 'Customer' }] },
+        { id: 105, name: 'One Off', order: 41, roles: [{ character: 'Cop' }] },
+        { id: 106, name: 'Old Clip', order: 42, roles: [{ character: 'Herself (archive footage)' }] },
+      ],
+    },
   }
   throw new Error('unexpected ' + path)
 }
 
 test('buildDataset maps TMDB credits into the game format', async () => {
-  const d = await buildDataset(fake, { moviePages: 2, tvPages: 1 })
+  const d = await buildDataset(fake, { moviePages: 2, tvPages: 1, castLimit: 2 })
   assert.equal(d.source, 'tmdb')
   assert.deepEqual(d.titles.map((t) => t.id), ['m1', 'm2', 'tv10']) // deduped across pages
   const m1 = d.titles[0]
   assert.deepEqual(m1, {
     id: 'm1', name: 'Movie One', type: 'movie', year: 1999, img: '/m1.jpg',
-    cast: ['100'], // archive footage and low billing dropped
+    cast: ['100'], // archive footage dropped; 'Way Down' is low-billed and has no other credits
     crew: [['200', 'Director'], ['202', 'Writer']], // producer dropped, writer deduped
   })
   assert.equal(d.titles[1].year, undefined)
-  assert.deepEqual(d.titles[2].cast, ['100', '103']) // TV cast sorted by order
+  assert.deepEqual(d.titles[1].cast, ['103', '104']) // low-billed but links elsewhere: kept
+  assert.deepEqual(d.titles[2].cast, ['100', '103']) // TV main cast sorted by order
+  assert.deepEqual(d.titles[2].guests, ['104']) // guest who links elsewhere kept; one-offs dropped
+  assert.equal(d.people['102'], undefined) // dropped people are pruned
+  assert.equal(d.people['105'], undefined)
   assert.deepEqual(d.titles[2].crew, [['300', 'Creator']])
   assert.deepEqual(d.people['100'], { name: 'Ann Actor', img: '/ann.jpg', pop: 50.1 })
 
   // And it builds a playable graph: Ann -> Show -> Bob
   const g = buildGraph(d)
   assert.deepEqual(shortestPath(g, personId('100'), personId('103')), [personId('100'), titleId('tv10'), personId('103')])
+  assert.deepEqual(g.adj.get(personId('104'))!.get(titleId('tv10')), [{ role: 'cast', job: 'Guest star' }])
 })
 
 test('client sends bearer auth, retries 429s, and keeps the key out of errors', async () => {
