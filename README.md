@@ -30,8 +30,3 @@ Documentaries and news/reality/talk shows are excluded because they connect ever
 Without `public/data.json`, the app falls back to the small hand-entered dataset in `src/data.ts`.
 In CI, add the token as the `TMDB_TOKEN` repository secret; the workflow rebuilds the data on every
 deploy and weekly.
-
-## Game modes
-
-- **New random pair**: two random well-known actors.
-- **Today's puzzle** (`#daily`): the same pair for everyone on a given UTC date.

@@ -3,7 +3,7 @@ import type { Handle, RemixNode } from 'remix/component'
 import { imageUrl } from './dataset.ts'
 import type { Dataset } from './dataset.ts'
 import {
-  castOnly, describeEdge, knownFor, pickPair, search, seededRandom, shortestPath, titleHops, touchesBoard,
+  castOnly, describeEdge, knownFor, pickPair, search, shortestPath, titleHops, touchesBoard,
 } from './graph.ts'
 import type { Graph, GraphNode, NodeId } from './graph.ts'
 import { BoardGraph } from './BoardGraph.tsx'
@@ -20,12 +20,9 @@ function kindLabel(n: GraphNode): string {
   return n.kind === 'person' ? 'person' : n.type === 'tv' ? 'TV' : 'movie'
 }
 
-type Mode = 'random' | 'daily'
-
 interface Game {
   /** Increments per game; used as a key so the graph layout resets on restart. */
   n: number
-  mode: Mode
   a: NodeId
   b: NodeId
   board: Set<NodeId>
@@ -34,8 +31,6 @@ interface Game {
   yourPath: NodeId[] | null
 }
 
-const today = () => new Date().toISOString().slice(0, 10) // UTC date: same puzzle worldwide
-const modeFromUrl = (): Mode => (location.hash === '#daily' ? 'daily' : 'random')
 
 let gameCount = 0
 
@@ -43,17 +38,16 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
   const { g, data } = handle.props
   const node = (id: NodeId) => g.nodes.get(id)!
 
-  function newGame(mode: Mode): Game {
-    const [a, b] = pickPair(g, mode === 'daily' ? seededRandom(`daily:${today()}`) : Math.random)
-    return { n: ++gameCount, mode, a, b, board: new Set([a, b]), guesses: 0, misses: 0, yourPath: null }
+  function newGame(): Game {
+    const [a, b] = pickPair(g)
+    return { n: ++gameCount, a, b, board: new Set([a, b]), guesses: 0, misses: 0, yourPath: null }
   }
 
-  let game = newGame(modeFromUrl())
+  let game = newGame()
   let message = ''
 
-  function start(mode: Mode) {
-    history.replaceState(null, '', mode === 'daily' ? '#daily' : location.pathname + location.search)
-    game = newGame(mode)
+  function start() {
+    game = newGame()
     message = ''
     handle.update()
   }
@@ -84,12 +78,7 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
       <div class="page">
         <header class="site-header">
           <span class="wordmark">Connect Actors</span>
-          <nav class="pills">
-            <button type="button" class="pill" aria-pressed={game.mode === 'random'}
-              mix={on('click', () => start('random'))}>New random pair</button>
-            <button type="button" class="pill" aria-pressed={game.mode === 'daily'}
-              mix={on('click', () => start('daily'))}>Today's puzzle</button>
-          </nav>
+          <button type="button" class="pill" mix={on('click', start)}>New pair</button>
         </header>
 
         <main>
@@ -97,11 +86,10 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
             <span class="hero-lead">Connect {nameA} to {nameB}.</span>{' '}
             Name the movies, shows, and people that link them, in as few steps as you can.
           </h1>
-          {game.mode === 'daily' && <p class="eyebrow">Daily puzzle · {today()}</p>}
 
           <div class="actors">
             <ActorCard g={g} id={game.a} />
-            <div class="versus" aria-hidden="true">→</div>
+            <div class="connector" aria-hidden="true"><span>→</span></div>
             <ActorCard g={g} id={game.b} />
           </div>
 
@@ -154,16 +142,22 @@ function SectionLabel(handle: Handle<{ children?: RemixNode }>) {
   return () => <div class="section-label">{handle.props.children}</div>
 }
 
+/** An actor as an editorial tile: portrait on top, name and best-known title below. */
 function ActorCard(handle: Handle<{ g: Graph; id: NodeId }>) {
   return () => {
-    const n = handle.props.g.nodes.get(handle.props.id)!
-    const src = imageUrl(n.image)
+    const { g, id } = handle.props
+    const n = g.nodes.get(id)!
+    const src = imageUrl(n.image, 'w342')
+    const known = knownFor(g, id)
     const initials = n.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')
     return (
-      <div class="card actor">
-        {src ? <img class="pic" src={src} alt="" /> : <div class="pic">{initials}</div>}
-        <div class="actor-name">{n.name}</div>
-      </div>
+      <figure class="actor">
+        {src ? <img class="portrait" src={src} alt="" /> : <div class="portrait">{initials}</div>}
+        <figcaption>
+          <span class="actor-name">{n.name}</span>
+          {known && <span class="actor-known">{label(known)}</span>}
+        </figcaption>
+      </figure>
     )
   }
 }

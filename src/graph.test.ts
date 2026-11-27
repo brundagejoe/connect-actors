@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prototypeDataset } from './dataset.ts'
 import {
-  buildGraph, castOnly, knownFor, personId as p, pickPair, search, seededRandom, shortestPath, titleHops, titleId as t,
+  buildGraph, castOnly, knownFor, personId as p, pickPair, search, shortestPath, titleHops, titleId as t,
 } from './graph.ts'
 
 const g = buildGraph(prototypeDataset())
@@ -46,12 +46,6 @@ test('search ranks prefix matches first and excludes board', () => {
   const names = search(g, 'the', new Set([t('The Matrix')])).map((n) => n.name)
   assert.ok(!names.includes('The Matrix'))
   assert.ok(names[0].toLowerCase().startsWith('the'))
-})
-
-test('seeded pairs are deterministic (daily puzzle)', () => {
-  assert.deepEqual(pickPair(g, seededRandom('2026-11-27')), pickPair(g, seededRandom('2026-11-27')))
-  const days = new Set(['a', 'b', 'c', 'd', 'e'].map((d) => pickPair(g, seededRandom(d)).join()))
-  assert.ok(days.size > 1)
 })
 
 test('search: exact/whole-word matches beat partial ones', () => {

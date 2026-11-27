@@ -129,21 +129,6 @@ export function knownFor(g: Graph, id: NodeId): GraphNode | undefined {
 /** Number of titles between the two ends of a path. */
 export const titleHops = (path: NodeId[]) => (path.length - 1) / 2
 
-/** Deterministic PRNG so a seed (e.g. today's date) always gives the same pair. */
-export function seededRandom(seed: string): () => number {
-  let h = 1779033703 ^ seed.length
-  for (let i = 0; i < seed.length; i++) {
-    h = Math.imul(h ^ seed.charCodeAt(i), 3432918353)
-    h = (h << 13) | (h >>> 19)
-  }
-  return () => {
-    h = Math.imul(h ^ (h >>> 16), 2246822507)
-    h = Math.imul(h ^ (h >>> 13), 3266489909)
-    h ^= h >>> 16
-    return (h >>> 0) / 4294967296
-  }
-}
-
 /**
  * Pick two well-known actors who aren't co-stars but can be connected through actors only.
  * Candidates are the `poolSize` actors with the most acting credits in the dataset, which is a
