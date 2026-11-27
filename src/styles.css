@@ -42,7 +42,6 @@ a { color: inherit; }
 /* Header */
 .site-header { display: flex; align-items: center; gap: 16px; padding: 16px 0 8px; flex: none; }
 .wordmark { font-weight: 700; font-size: 17px; letter-spacing: 0.02em; text-transform: uppercase; margin-right: auto; }
-.stats { font-size: 13px; color: var(--muted); }
 
 .pill {
   font: 13px/20px var(--sans); letter-spacing: 0.01em; color: var(--ink-soft);
@@ -62,17 +61,18 @@ a { color: inherit; }
 
 /* Stage: portraits flank the graph, which takes all remaining height */
 .stage {
-  flex: 1; min-height: 0;
+  flex: 1; min-height: 0; overflow: hidden;
   display: grid; grid-template-columns: clamp(110px, 13vw, 180px) 1fr clamp(110px, 13vw, 180px);
   gap: clamp(12px, 2vw, 24px); align-items: center;
 }
-.actor { margin: 0; min-width: 0; }
+/* Portraits keep 3:4 when there's room and crop (shorter) when the stage is squeezed. */
+.actor { margin: 0; min-width: 0; min-height: 0; align-self: stretch; display: flex; flex-direction: column; justify-content: center; }
 .portrait {
-  display: flex; align-items: center; justify-content: center;
-  width: 100%; aspect-ratio: 3 / 4; max-height: 100%; object-fit: cover; border-radius: 4px;
+  display: flex; align-items: center; justify-content: center; flex: 0 1 auto; min-height: 0;
+  width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 4px;
   background: var(--card); color: var(--muted); font: 600 36px var(--sans);
 }
-.actor-name { font: 600 clamp(15px, 1.5vw, 19px)/1.2 var(--sans); letter-spacing: -0.01em; margin-top: 10px; }
+.actor-name { font: 600 clamp(15px, 1.5vw, 19px)/1.2 var(--sans); letter-spacing: -0.01em; margin-top: 10px; flex: none; }
 .actor-b { text-align: right; }
 
 .card { background: var(--card); border-radius: 16px; }
@@ -119,6 +119,7 @@ a { color: inherit; }
 .result-sub { color: var(--muted); margin: 2px 0 6px; font-size: 14px; }
 .path-row { padding: 8px 0; border-top: 1px solid var(--rule-strong); }
 .path-tags { font-size: 12px; font-weight: 700; margin-bottom: 6px; }
+.same { margin: 0; color: var(--muted); font: 15px var(--serif); }
 .hops { font-weight: 400; color: var(--muted); }
 .chain { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; }
 .chip { padding: 2px 9px; border: 1px solid var(--ink); font-size: 13px; white-space: nowrap; }
@@ -134,11 +135,10 @@ a { color: inherit; }
 /* Phones: portraits become a slim row above the graph, which runs top-to-bottom */
 @media (max-width: 700px) {
   .site-header { padding-top: 12px; }
-  .stats { display: none; }
   .hero { font-size: 19px; margin: 4px 0 12px; }
   .stage { grid-template-columns: 1fr 1fr; grid-template-rows: auto 1fr; gap: 10px; align-items: stretch; }
   .graph-card { grid-column: 1 / -1; grid-row: 2; }
-  .actor { display: flex; align-items: center; gap: 10px; }
+  .actor { flex-direction: row; align-items: center; justify-content: flex-start; align-self: center; gap: 10px; }
   .actor-b { flex-direction: row-reverse; }
   .portrait { width: 44px; height: 58px; flex: none; font-size: 16px; }
   .actor-name { margin: 0; font-size: 15px; }

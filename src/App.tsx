@@ -26,8 +26,6 @@ interface Game {
   a: NodeId
   b: NodeId
   board: Set<NodeId>
-  guesses: number
-  misses: number
   yourPath: NodeId[] | null
 }
 
@@ -40,7 +38,7 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
 
   function newGame(): Game {
     const [a, b] = pickPair(g)
-    return { n: ++gameCount, a, b, board: new Set([a, b]), guesses: 0, misses: 0, yourPath: null }
+    return { n: ++gameCount, a, b, board: new Set([a, b]), yourPath: null }
   }
 
   let game = newGame()
@@ -58,10 +56,8 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
   }
 
   function choose(id: NodeId) {
-    game.guesses++
     const n = node(id)
     if (!touchesBoard(g, id, game.board)) {
-      game.misses++
       message = `${n.name} doesn't connect to anything on the board yet.`
     } else {
       add(id)
@@ -79,7 +75,6 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
       <div class={won ? 'app won' : 'app'}>
         <header class="site-header">
           <span class="wordmark">Connect Actors</span>
-          <span class="stats">{plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}</span>
           <button type="button" class="pill" mix={on('click', start)}>New pair</button>
         </header>
 
@@ -155,25 +150,22 @@ function duplicateNames(g: Graph): Set<string> {
   return dup
 }
 
-interface PathRow { path: NodeId[]; tags: string[] }
+interface PathRow { label: string; note?: string; path: NodeId[] | null; sameAs?: string }
 
-/**
- * Collapse the three result paths into as few rows as possible. A path counts as "shortest"
- * if it has the minimum number of titles, even if BFS found a different route of that length.
- */
-function resultRows(g: Graph, yours: NodeId[], best: NodeId[], bestActors: NodeId[] | null): PathRow[] {
-  const allCast = (p: NodeId[]) => p.every((id, i) => i === 0 || castOnly(g.adj.get(p[i - 1])!.get(id)!))
-  const rows: PathRow[] = [{ path: yours, tags: ['Your path'] }]
-  const place = (path: NodeId[], tag: string, qualifies: (p: NodeId[]) => boolean) => {
-    const row = rows.find((r) => qualifies(r.path))
-    if (row) row.tags.push(tag)
-    else rows.push({ path, tags: [tag] })
-  }
-  place(best, 'Shortest', (p) => titleHops(p) === titleHops(best))
-  if (bestActors) {
-    place(bestActors, 'Shortest (actors only)', (p) => allCast(p) && titleHops(p) === titleHops(bestActors))
-  }
-  return rows
+/** Your route, then the two reference routes, each on its own labeled row. */
+function resultRows(yours: NodeId[], best: NodeId[], bestActors: NodeId[] | null): PathRow[] {
+  const same = (x: NodeId[] | null, y: NodeId[] | null) => !!x && !!y && x.join() === y.join()
+  return [
+    { label: 'Your path', path: yours },
+    {
+      label: 'Shortest path', note: 'any connection, actors or crew', path: best,
+      sameAs: same(best, yours) ? 'Same as your path.' : undefined,
+    },
+    {
+      label: 'Shortest path', note: 'actors only', path: bestActors,
+      sameAs: same(bestActors, yours) ? 'Same as your path.' : same(bestActors, best) ? 'Same as above.' : undefined,
+    },
+  ]
 }
 
 function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>) {
@@ -182,23 +174,24 @@ function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>)
     const yours = game.yourPath!
     const best = shortestPath(g, game.a, game.b)!
     const bestActors = shortestPath(g, game.a, game.b, { edgeOk: castOnly })
-    const rows = resultRows(g, yours, best, bestActors)
+    const rows = resultRows(yours, best, bestActors)
     return (
       <section class="card result">
         <div class="result-head">
           <h2 class="result-title">Connected in {plural(titleHops(yours), 'title')}.</h2>
           <button type="button" class="pill dark" mix={on('click', handle.props.onNewPair)}>Play again</button>
         </div>
-        <p class="result-sub">
-          {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}
-          {rows[0].tags.includes('Shortest') ? " · That's the shortest possible!" : ''}
-        </p>
+        {titleHops(yours) === titleHops(best) && <p class="result-sub">That's the shortest possible.</p>}
         {rows.map((row) => (
-          <div class="path-row" key={row.tags.join()}>
+          <div class="path-row" key={`${row.label} ${row.note ?? ''}`}>
             <div class="path-tags">
-              {row.tags.join(' · ')} <span class="hops">({plural(titleHops(row.path), 'title')})</span>
+              {row.label}
+              {row.note && <span class="hops"> · {row.note}</span>}
+              {row.path && <span class="hops"> ({plural(titleHops(row.path), 'title')})</span>}
             </div>
-            <PathChain g={g} path={row.path} />
+            {!row.path ? <p class="same">No connection through actors alone.</p>
+              : row.sameAs ? <p class="same">{row.sameAs}</p>
+              : <PathChain g={g} path={row.path} />}
           </div>
         ))}
       </section>
