@@ -166,36 +166,59 @@ export function touchesBoard(g: Graph, id: NodeId, board: Set<NodeId>): boolean 
  * How well a name matches: 0 exact, 1 starts with the query as a whole word, 2 starts with it,
  * 3 a later word starts with it, 4 contains it anywhere; -1 no match.
  */
-function matchQuality(name: string, q: string): number {
-  const n = name.toLowerCase()
-  if (n === q) return 0
+function matchQuality(n: string, bare: string, q: string): number {
+  if (n === q || bare === q) return 0 // "matrix" matches "The Matrix" like an exact match
   const at = n.indexOf(q)
   if (at < 0) return -1
   const wordEnd = !/[a-z0-9]/.test(n[q.length] ?? ' ')
   if (at === 0) return wordEnd ? 1 : 2
-  // Strip a leading article so "matrix" ranks "The Matrix" like an exact match.
-  if (n.replace(/^(the|a|an) /, '') === q) return 0
-  if (/\b/.test(n[at - 1] + n[at]) && !/[a-z0-9]/.test(n[at - 1])) return 3
+  if (!/[a-z0-9]/.test(n[at - 1])) return 3
   return 4
 }
 
+/** Credits weighted so a pile of one-episode guest spots doesn't outrank a film career. */
+function personWeight(g: Graph, id: NodeId): number {
+  let w = 0
+  for (const edges of g.adj.get(id)!.values()) w += edges.every((e) => e.job === 'Guest star') ? 0.1 : 1
+  return w
+}
+
+interface SearchIndex { nodes: GraphNode[]; lower: string[]; bare: string[]; fame: Float64Array }
+const indexes = new WeakMap<Graph, SearchIndex>()
+
 /**
- * Rough "how well known" score on one scale for people and titles: a top-ranked title
- * scores ~3000, and a person scores 80 per credit (Samuel L. Jackson ~3000).
+ * Lowercased names and a "how well known" score, computed once per graph (search runs on every
+ * keystroke over ~100k names). Fame puts people and titles on one scale: the best-known titles
+ * score ~3000 falling off by vote rank, and a person scores 80 per credit (~3000 for the
+ * most prolific actors; guest spots count a tenth).
  */
-function fame(g: Graph, n: GraphNode): number {
-  return n.kind === 'title' ? Math.max(0, 3000 - n.rank) : g.adj.get(n.id)!.size * 80
+function searchIndex(g: Graph): SearchIndex {
+  let idx = indexes.get(g)
+  if (idx) return idx
+  const nodes = [...g.nodes.values()]
+  const titles = nodes.filter((n) => n.kind === 'title').length || 1
+  const lower = nodes.map((n) => n.name.toLowerCase())
+  idx = {
+    nodes,
+    lower,
+    bare: lower.map((n) => n.replace(/^(the|a|an) /, '')),
+    fame: Float64Array.from(nodes, (n) =>
+      n.kind === 'title' ? 3000 * (1 - n.rank / titles) : personWeight(g, n.id) * 80),
+  }
+  indexes.set(g, idx)
+  return idx
 }
 
 /** Search names/titles: best match quality first, then better-known/more-connected. */
 export function search(g: Graph, query: string, exclude: Set<NodeId>, limit = 8): GraphNode[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
+  const { nodes, lower, bare, fame } = searchIndex(g)
   const hits: [number, number, GraphNode][] = []
-  for (const n of g.nodes.values()) {
-    if (exclude.has(n.id)) continue
-    const quality = matchQuality(n.name, q)
-    if (quality >= 0) hits.push([quality, fame(g, n), n])
+  for (let i = 0; i < nodes.length; i++) {
+    if (!lower[i].includes(q) && bare[i] !== q) continue
+    if (exclude.has(nodes[i].id)) continue
+    hits.push([matchQuality(lower[i], bare[i], q), fame[i], nodes[i]])
   }
   hits.sort((x, y) => x[0] - y[0] || y[1] - x[1] || x[2].name.localeCompare(y[2].name))
   return hits.slice(0, limit).map(([, , n]) => n)

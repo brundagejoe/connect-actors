@@ -180,3 +180,35 @@ export async function buildDataset(api: FetchJson, opts: BuildOptions = {}): Pro
 
   return { source: 'tmdb', generatedAt: new Date().toISOString(), people, titles }
 }
+
+/**
+ * Shrink the dataset for shipping: short base-36 person ids, no title posters (unused), and
+ * photos/popularity only for people with enough regular acting credits to be dealt as a
+ * starting actor (everyone else only ever appears as a name).
+ */
+export function compactDataset(d: Dataset, minCreditsForPhoto = 5): Dataset {
+  const regular = new Map<string, number>()
+  for (const t of d.titles) for (const pid of t.cast) regular.set(pid, (regular.get(pid) ?? 0) + 1)
+
+  const newId = new Map<string, string>()
+  const people: Record<string, DatasetPerson> = {}
+  const map = (pid: string) => {
+    let id = newId.get(pid)
+    if (!id) {
+      id = newId.size.toString(36)
+      newId.set(pid, id)
+      const p = d.people[pid]
+      const keepPhoto = (regular.get(pid) ?? 0) >= minCreditsForPhoto
+      people[id] = keepPhoto ? { name: p.name, ...(p.img && { img: p.img }), ...(p.pop && { pop: p.pop }) } : { name: p.name }
+    }
+    return id
+  }
+
+  const titles = d.titles.map((t): DatasetTitle => ({
+    id: t.id, name: t.name, type: t.type, ...(t.year && { year: t.year }),
+    cast: t.cast.map(map),
+    ...(t.guests?.length && { guests: t.guests.map(map) }),
+    crew: t.crew.map(([pid, job]) => [map(pid), job]),
+  }))
+  return { ...d, people, titles }
+}

@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildDataset, createTmdbClient } from './tmdb.ts'
+import { buildDataset, compactDataset, createTmdbClient } from './tmdb.ts'
 import type { FetchJson } from './tmdb.ts'
 import { buildGraph, personId, shortestPath, titleId } from '../src/graph.ts'
 
@@ -92,4 +92,20 @@ test('client sends bearer auth, retries 429s, and keeps the key out of errors', 
     apiKey: 'SECRET', fetchImpl: (async () => new Response('', { status: 401 })) as unknown as typeof fetch,
   })
   await assert.rejects(failing('/x'), (e: Error) => !e.message.includes('SECRET') && e.message.includes('401'))
+})
+
+test('compactDataset shortens ids, drops posters, keeps photos only for regulars', async () => {
+  const d = await buildDataset(fake, { moviePages: 2, tvPages: 1, castLimit: 2 })
+  const c = compactDataset(d, 2)
+  assert.ok(c.titles.every((t) => t.img === undefined))
+  // Ann (2 regular credits) keeps her photo; Dee Rector (crew only) is just a name.
+  const byName = (n: string) => Object.values(c.people).find((p) => p.name === n)!
+  assert.deepEqual(byName('Ann Actor'), { name: 'Ann Actor', img: '/ann.jpg', pop: 50.1 })
+  assert.deepEqual(byName('Dee Rector'), { name: 'Dee Rector' })
+  assert.ok(Object.keys(c.people).every((id) => /^[0-9a-z]+$/.test(id) && id.length <= 2))
+  // Same graph shape before and after.
+  const [g1, g2] = [buildGraph(d), buildGraph(c)]
+  assert.equal(g1.nodes.size, g2.nodes.size)
+  const edges = (g: ReturnType<typeof buildGraph>) => [...g.adj.values()].reduce((s, m) => s + m.size, 0)
+  assert.equal(edges(g1), edges(g2))
 })
