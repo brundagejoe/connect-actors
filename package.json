@@ -6,7 +6,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --test src/*.test.ts",
+    "test": "node --test src/*.test.ts scripts/*.test.ts",
+    "data": "node --env-file-if-exists=.env scripts/build-data.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

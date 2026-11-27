@@ -16,6 +16,8 @@ interface Props {
   path?: NodeId[] | null
 }
 
+const HALO = { stroke: 'white', 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round' } as const
+
 const short = (s: string, n = 22) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
 /** SVG graph of the player's board, laid out with a small force simulation. */
@@ -72,7 +74,7 @@ export function BoardGraph(handle: Handle<Props>) {
                 stroke={hot ? 'green' : '#999'} stroke-width={hot ? 4 : 1.5} />
               {job !== 'Actor' && (
                 <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 4} font-size="10"
-                  text-anchor="middle" fill="#666">{job}</text>
+                  text-anchor="middle" fill="#666" {...HALO}>{job}</text>
               )}
             </g>
           )
@@ -92,7 +94,7 @@ export function BoardGraph(handle: Handle<Props>) {
                   fill={n.type === 'tv' ? '#c5a3f5' : '#f28b82'} stroke="#333" />
               )}
               <text x={p.x} y={p.y + (end ? 30 : 24)} font-size={end ? 13 : 11}
-                font-weight={end ? 'bold' : 'normal'} text-anchor="middle">{short(n.name)}</text>
+                font-weight={end ? 'bold' : 'normal'} text-anchor="middle" {...HALO}>{short(n.name)}</text>
             </g>
           )
         })}

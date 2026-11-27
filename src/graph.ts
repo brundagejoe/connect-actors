@@ -1,11 +1,12 @@
 // Graph + game logic. No DOM here, so it runs under `node --test`.
-import type { TitleRecord, TitleType } from './data.ts'
+import type { TitleType } from './data.ts'
+import type { Dataset } from './dataset.ts'
 
 export type NodeId = string
 
 export type GraphNode =
-  | { id: NodeId; kind: 'person'; name: string; image?: string }
-  | { id: NodeId; kind: 'title'; name: string; type: TitleType; year: number; image?: string }
+  | { id: NodeId; kind: 'person'; name: string; image?: string; pop: number }
+  | { id: NodeId; kind: 'title'; name: string; type: TitleType; year?: number; image?: string }
 
 export interface Edge {
   role: 'cast' | 'crew'
@@ -18,10 +19,10 @@ export interface Graph {
   adj: Map<NodeId, Map<NodeId, Edge[]>>
 }
 
-export const personId = (name: string): NodeId => `p:${name}`
-export const titleId = (title: string): NodeId => `t:${title}`
+export const personId = (id: string): NodeId => `p:${id}`
+export const titleId = (id: string): NodeId => `t:${id}`
 
-export function buildGraph(data: TitleRecord[]): Graph {
+export function buildGraph(data: Dataset): Graph {
   const nodes = new Map<NodeId, GraphNode>()
   const adj = new Map<NodeId, Map<NodeId, Edge[]>>()
 
@@ -31,25 +32,26 @@ export function buildGraph(data: TitleRecord[]): Graph {
       adj.set(n.id, new Map())
     }
   }
+  const addPerson = (pid: string) => {
+    const p = data.people[pid]
+    if (!p) throw new Error(`Dataset references unknown person ${pid}`)
+    addNode({ id: personId(pid), kind: 'person', name: p.name, image: p.img, pop: p.pop ?? 0 })
+    return personId(pid)
+  }
   const link = (a: NodeId, b: NodeId, edge: Edge) => {
     for (const [x, y] of [[a, b], [b, a]] as const) {
       const m = adj.get(x)!
       if (!m.has(y)) m.set(y, [])
-      m.get(y)!.push(edge)
+      const list = m.get(y)!
+      if (!list.some((e) => e.role === edge.role && e.job === edge.job)) list.push(edge)
     }
   }
 
-  for (const rec of data) {
-    const tid = titleId(rec.title)
-    addNode({ id: tid, kind: 'title', name: rec.title, type: rec.type, year: rec.year })
-    for (const name of rec.cast) {
-      addNode({ id: personId(name), kind: 'person', name })
-      link(personId(name), tid, { role: 'cast', job: 'Actor' })
-    }
-    for (const [name, job] of rec.crew) {
-      addNode({ id: personId(name), kind: 'person', name })
-      link(personId(name), tid, { role: 'crew', job })
-    }
+  for (const t of data.titles) {
+    const tid = titleId(t.id)
+    addNode({ id: tid, kind: 'title', name: t.name, type: t.type, year: t.year, image: t.img })
+    for (const pid of t.cast) link(addPerson(pid), tid, { role: 'cast', job: 'Actor' })
+    for (const [pid, job] of t.crew) link(addPerson(pid), tid, { role: 'crew', job })
   }
   return { nodes, adj }
 }
@@ -61,25 +63,60 @@ export interface PathOptions {
   edgeOk?: (edges: Edge[]) => boolean
 }
 
-/** Breadth-first shortest path; returns node ids from start to goal, or null. */
-export function shortestPath(g: Graph, start: NodeId, goal: NodeId, opts: PathOptions = {}): NodeId[] | null {
+/**
+ * Breadth-first shortest path from any of `starts` to any node passing `isGoal`.
+ * Returns node ids from a start to the goal, or null.
+ */
+export function shortestPathFrom(
+  g: Graph, starts: Iterable<NodeId>, isGoal: (id: NodeId) => boolean, opts: PathOptions = {},
+): NodeId[] | null {
   const nodeOk = opts.nodeOk ?? (() => true)
   const edgeOk = opts.edgeOk ?? (() => true)
-  const prev = new Map<NodeId, NodeId | null>([[start, null]])
-  const queue: NodeId[] = [start]
+  const prev = new Map<NodeId, NodeId | null>()
+  const queue: NodeId[] = []
+  for (const s of starts) { prev.set(s, null); queue.push(s) }
+  let found: NodeId | null = null
   for (let i = 0; i < queue.length; i++) {
     const cur = queue[i]
-    if (cur === goal) break
+    if (isGoal(cur)) { found = cur; break }
     for (const [nb, edges] of g.adj.get(cur)!) {
       if (prev.has(nb) || !nodeOk(nb) || !edgeOk(edges)) continue
       prev.set(nb, cur)
       queue.push(nb)
     }
   }
-  if (!prev.has(goal)) return null
+  if (found === null) return null
   const path: NodeId[] = []
-  for (let n: NodeId | null = goal; n !== null; n = prev.get(n)!) path.unshift(n)
+  for (let n: NodeId | null = found; n !== null; n = prev.get(n)!) path.unshift(n)
   return path
+}
+
+export function shortestPath(g: Graph, start: NodeId, goal: NodeId, opts: PathOptions = {}): NodeId[] | null {
+  return shortestPathFrom(g, [start], (id) => id === goal, opts)
+}
+
+/** All nodes reachable from `start` using only nodes in `within`. */
+export function component(g: Graph, start: NodeId, within: Set<NodeId>): Set<NodeId> {
+  const seen = new Set([start])
+  const queue = [start]
+  for (let i = 0; i < queue.length; i++) {
+    for (const nb of g.adj.get(queue[i])!.keys()) {
+      if (within.has(nb) && !seen.has(nb)) { seen.add(nb); queue.push(nb) }
+    }
+  }
+  return seen
+}
+
+/**
+ * Hint: the next node to add, on a shortest route from what's already connected
+ * to A to what's already connected to B. Null when they're already connected.
+ */
+export function hint(g: Graph, a: NodeId, b: NodeId, board: Set<NodeId>): NodeId | null {
+  const fromA = component(g, a, board)
+  if (fromA.has(b)) return null
+  const toB = component(g, b, board)
+  const path = shortestPathFrom(g, fromA, (id) => toB.has(id))
+  return path?.find((id) => !board.has(id)) ?? null
 }
 
 /** Edge filter: the person acted in the title. */
@@ -93,9 +130,30 @@ export function isActor(g: Graph, id: NodeId): boolean {
 /** Number of titles between the two ends of a path. */
 export const titleHops = (path: NodeId[]) => (path.length - 1) / 2
 
-/** Pick two actors who aren't co-stars but can be connected through actors only. */
-export function pickPair(g: Graph, rand: () => number = Math.random): [NodeId, NodeId] {
-  const actors = [...g.nodes.values()].filter((n) => n.kind === 'person' && isActor(g, n.id))
+/** Deterministic PRNG so a seed (e.g. today's date) always gives the same pair. */
+export function seededRandom(seed: string): () => number {
+  let h = 1779033703 ^ seed.length
+  for (let i = 0; i < seed.length; i++) {
+    h = Math.imul(h ^ seed.charCodeAt(i), 3432918353)
+    h = (h << 13) | (h >>> 19)
+  }
+  return () => {
+    h = Math.imul(h ^ (h >>> 16), 2246822507)
+    h = Math.imul(h ^ (h >>> 13), 3266489909)
+    h ^= h >>> 16
+    return (h >>> 0) / 4294967296
+  }
+}
+
+/**
+ * Pick two well-known actors who aren't co-stars but can be connected through actors only.
+ * `poolSize` limits candidates to the most popular actors so the names are recognizable.
+ */
+export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 300): [NodeId, NodeId] {
+  const actors = [...g.nodes.values()]
+    .filter((n): n is Extract<GraphNode, { kind: 'person' }> => n.kind === 'person' && isActor(g, n.id))
+    .sort((x, y) => y.pop - x.pop || x.id.localeCompare(y.id))
+    .slice(0, poolSize)
   for (let i = 0; i < 1000; i++) {
     const a = actors[Math.floor(rand() * actors.length)]
     const b = actors[Math.floor(rand() * actors.length)]
@@ -117,16 +175,16 @@ export function touchesBoard(g: Graph, id: NodeId, board: Set<NodeId>): boolean 
   return false
 }
 
-/** Search names/titles, best (earliest) match first. */
+/** Search names/titles: prefix/early matches first, then more popular/connected. */
 export function search(g: Graph, query: string, exclude: Set<NodeId>, limit = 8): GraphNode[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
-  const hits: [number, GraphNode][] = []
+  const hits: [number, number, GraphNode][] = []
   for (const n of g.nodes.values()) {
     if (exclude.has(n.id)) continue
     const at = n.name.toLowerCase().indexOf(q)
-    if (at >= 0) hits.push([at, n])
+    if (at >= 0) hits.push([at, g.adj.get(n.id)!.size, n])
   }
-  hits.sort((x, y) => x[0] - y[0] || x[1].name.localeCompare(y[1].name))
-  return hits.slice(0, limit).map(([, n]) => n)
+  hits.sort((x, y) => x[0] - y[0] || y[1] - x[1] || x[2].name.localeCompare(y[2].name))
+  return hits.slice(0, limit).map(([, , n]) => n)
 }

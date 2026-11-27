@@ -4,6 +4,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  schedule:
+    - cron: '0 6 * * 1' # weekly data refresh (Mondays 06:00 UTC)
 
 permissions:
   contents: read
@@ -25,6 +27,12 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - name: Fetch TMDB dataset
+        env:
+          TMDB_TOKEN: ${{ secrets.TMDB_TOKEN }}
+        run: |
+          if [ -n "$TMDB_TOKEN" ]; then npm run data
+          else echo "::warning::No TMDB_TOKEN secret; deploying with prototype data"; fi
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
