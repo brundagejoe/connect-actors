@@ -1,5 +1,5 @@
 import { on, ref } from 'remix/component'
-import type { Handle, RemixNode } from 'remix/component'
+import type { Handle } from 'remix/component'
 import { imageUrl } from './dataset.ts'
 import type { Dataset } from './dataset.ts'
 import {
@@ -74,92 +74,85 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
     const won = game.yourPath !== null
     const nameA = node(game.a).name
     const nameB = node(game.b).name
+    // One screen, no page scroll: header / prompt / stage (portraits + graph) / dock.
     return (
-      <div class="page">
+      <div class={won ? 'app won' : 'app'}>
         <header class="site-header">
           <span class="wordmark">Connect Actors</span>
+          <span class="stats">{plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}</span>
           <button type="button" class="pill" mix={on('click', start)}>New pair</button>
         </header>
 
-        <main>
-          <h1 class="hero">
-            <span class="hero-lead">Connect {nameA} to {nameB}.</span>{' '}
-            Name the movies, shows, and people that link them, in as few steps as you can.
-          </h1>
+        <h1 class="hero">
+          <span class="hero-lead">Connect {nameA} to {nameB}</span>{' '}
+          through the movies, shows, and people between them.
+        </h1>
 
-          <div class="actors">
-            <ActorCard g={g} id={game.a} />
-            <div class="connector" aria-hidden="true"><span>→</span></div>
-            <ActorCard g={g} id={game.b} />
-          </div>
-
-          <SectionLabel>
-            Your board
-            <span class="stats">
-              {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}
-            </span>
-          </SectionLabel>
-
+        <section class="stage">
+          <ActorCard g={g} id={game.a} side="a" />
           <div class="card graph-card">
             {game.board.size === 2 && (
-              <p class="empty">Nothing yet. Name a movie, show, or person connected to either actor.</p>
+              <p class="empty">Name a movie, show, or person connected to either actor.</p>
             )}
             <BoardGraph key={game.n} g={g} a={game.a} b={game.b} board={game.board} path={game.yourPath} />
             <p class="legend">
               <span class="swatch movie" /> Movie <span class="swatch tv" /> TV
-              <span class="swatch person" /> Person <span class="swatch end" /> Your actors
+              <span class="swatch person" /> Person
             </p>
           </div>
+          <ActorCard g={g} id={game.b} side="b" />
+        </section>
 
-          {won && <Result g={g} game={game} />}
-
-          {!won && (
-            <div class="guess-area">
-              <GuessBox g={g} exclude={game.board} onChoose={choose} />
-            </div>
-          )}
-          <p class="message" role="status">{message}</p>
-        </main>
-
-        <footer class="site-footer">
-          {data.source === 'tmdb' ? (
-            <p>
-              Data and images from <a href="https://www.themoviedb.org/">TMDB</a>. This product uses the
-              TMDB API but is not endorsed or certified by TMDB.
-              {data.generatedAt && ` Updated ${data.generatedAt.slice(0, 10)}.`}
-            </p>
+        <div class="dock">
+          {won ? (
+            <Result g={g} game={game} onNewPair={start} />
           ) : (
-            <p>Using the small built-in prototype dataset.</p>
+            <>
+              <p class="message" role="status">{message}</p>
+              <GuessBox g={g} exclude={game.board} onChoose={choose} />
+            </>
           )}
-        </footer>
+          <footer class="site-footer">
+            {data.source === 'tmdb' ? (
+              <>
+                Data and images from <a href="https://www.themoviedb.org/">TMDB</a>. This product uses the
+                TMDB API but is not endorsed or certified by TMDB.
+              </>
+            ) : (
+              'Using the small built-in prototype dataset.'
+            )}
+          </footer>
+        </div>
       </div>
     )
   }
 }
 
-/** Small bold label between hairline rules. */
-function SectionLabel(handle: Handle<{ children?: RemixNode }>) {
-  return () => <div class="section-label">{handle.props.children}</div>
-}
-
-/** An actor as an editorial tile: portrait on top, name and best-known title below. */
-function ActorCard(handle: Handle<{ g: Graph; id: NodeId }>) {
+/** An actor: portrait with their name. */
+function ActorCard(handle: Handle<{ g: Graph; id: NodeId; side: 'a' | 'b' }>) {
   return () => {
-    const { g, id } = handle.props
+    const { g, id, side } = handle.props
     const n = g.nodes.get(id)!
     const src = imageUrl(n.image, 'w342')
-    const known = knownFor(g, id)
     const initials = n.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')
     return (
-      <figure class="actor">
+      <figure class={`actor actor-${side}`}>
         {src ? <img class="portrait" src={src} alt="" /> : <div class="portrait">{initials}</div>}
-        <figcaption>
-          <span class="actor-name">{n.name}</span>
-          {known && <span class="actor-known">{label(known)}</span>}
-        </figcaption>
+        <figcaption class="actor-name">{n.name}</figcaption>
       </figure>
     )
   }
+}
+
+function duplicateNames(g: Graph): Set<string> {
+  const seen = new Set<string>()
+  const dup = new Set<string>()
+  for (const n of g.nodes.values()) {
+    if (n.kind !== 'person') continue
+    if (seen.has(n.name)) dup.add(n.name)
+    seen.add(n.name)
+  }
+  return dup
 }
 
 interface PathRow { path: NodeId[]; tags: string[] }
@@ -183,7 +176,7 @@ function resultRows(g: Graph, yours: NodeId[], best: NodeId[], bestActors: NodeI
   return rows
 }
 
-function Result(handle: Handle<{ g: Graph; game: Game }>) {
+function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>) {
   return () => {
     const { g, game } = handle.props
     const yours = game.yourPath!
@@ -192,7 +185,10 @@ function Result(handle: Handle<{ g: Graph; game: Game }>) {
     const rows = resultRows(g, yours, best, bestActors)
     return (
       <section class="card result">
-        <h2 class="result-title">Connected in {plural(titleHops(yours), 'title')}.</h2>
+        <div class="result-head">
+          <h2 class="result-title">Connected in {plural(titleHops(yours), 'title')}.</h2>
+          <button type="button" class="pill dark" mix={on('click', handle.props.onNewPair)}>Play again</button>
+        </div>
         <p class="result-sub">
           {plural(game.guesses, 'guess')} · {plural(game.misses, 'miss')}
           {rows[0].tags.includes('Shortest') ? " · That's the shortest possible!" : ''}
@@ -241,6 +237,9 @@ function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id
   let active = 0
   let open = false
   let input: HTMLInputElement | undefined
+  // Only people who share a name with someone else get a "known for" title, to tell them apart
+  // (showing it for everyone would give away connections).
+  const sharedNames = duplicateNames(handle.props.g)
 
   handle.queueTask(() => input?.focus())
 
@@ -271,8 +270,8 @@ function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id
                   pick(n.id)
                 })}
               >
-                {label(n)} · {kindLabel(n)}
-                {n.kind === 'person' && knownFor(handle.props.g, n.id) && (
+                {label(n)} <span class="kind">· {kindLabel(n)}</span>
+                {n.kind === 'person' && sharedNames.has(n.name) && knownFor(handle.props.g, n.id) && (
                   <span class="known"> — {label(knownFor(handle.props.g, n.id)!)}</span>
                 )}
               </li>

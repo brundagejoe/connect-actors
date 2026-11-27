@@ -5,8 +5,8 @@ import type { Graph, NodeId } from './graph.ts'
 import { ForceLayout } from './layout.ts'
 import type { Point } from './layout.ts'
 
-/** Below this width the graph runs top-to-bottom instead of left-to-right. */
-const NARROW = 560
+/** Preferred edge length: a 3-4 title chain should span the long axis. */
+const linkFor = (along: number) => Math.max(56, Math.min(120, along / 7))
 
 interface Props {
   g: Graph
@@ -32,7 +32,7 @@ const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…
  */
 export function BoardGraph(handle: Handle<Props>) {
   let W = 680 // canvas size in CSS px
-  let H = 400
+  let H = 360
   let vertical = false
   let layout = makeLayout()
   let running = false
@@ -44,7 +44,7 @@ export function BoardGraph(handle: Handle<Props>) {
 
   function makeLayout() {
     const { along, across } = axes()
-    const l = new ForceLayout({ width: along, height: across, linkLength: Math.max(64, Math.min(120, along / 7)) })
+    const l = new ForceLayout({ width: along, height: across, linkLength: linkFor(along) })
     pinEnds(l)
     return l
   }
@@ -64,24 +64,25 @@ export function BoardGraph(handle: Handle<Props>) {
 
   function observe(svg: SVGSVGElement) {
     const fit = () => {
-      const w = Math.round(svg.getBoundingClientRect().width)
-      if (!w || w === W) return
+      const r = svg.getBoundingClientRect()
+      const w = Math.round(r.width), h = Math.round(r.height)
+      if (!w || !h || (w === W && h === H)) return
       const wasVertical = vertical
       W = w
-      vertical = w < NARROW
-      H = vertical ? 480 : 400
+      H = h
+      vertical = w < h // run along whichever axis is longer
       if (vertical !== wasVertical) {
         layout = makeLayout() // orientation flipped: start fresh rather than transposing state
       } else {
         const { along, across } = axes()
-        layout.resize(along, across, Math.max(64, Math.min(120, along / 7)))
+        layout.resize(along, across, linkFor(along))
         pinEnds(layout)
       }
       handle.update()
       animate()
     }
     const ro = new ResizeObserver(fit)
-    ro.observe(svg.parentElement!)
+    ro.observe(svg)
     handle.signal.addEventListener('abort', () => ro.disconnect())
     fit()
   }
