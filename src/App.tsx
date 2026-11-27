@@ -3,7 +3,7 @@ import type { Handle } from 'remix/component'
 import { imageUrl } from './dataset.ts'
 import type { Dataset } from './dataset.ts'
 import {
-  castOnly, describeEdge, hint, pickPair, search, seededRandom, shortestPath, titleHops, touchesBoard,
+  castOnly, describeEdge, hint, knownFor, pickPair, search, seededRandom, shortestPath, titleHops, touchesBoard,
 } from './graph.ts'
 import type { Graph, GraphNode, NodeId } from './graph.ts'
 import { BoardGraph } from './BoardGraph.tsx'
@@ -223,6 +223,9 @@ function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id
                 })}
               >
                 {label(n)} · {kindLabel(n)}
+                {n.kind === 'person' && knownFor(handle.props.g, n.id) && (
+                  <span class="known"> — {label(knownFor(handle.props.g, n.id)!)}</span>
+                )}
               </li>
             ))}
           </ul>

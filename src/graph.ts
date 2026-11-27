@@ -6,7 +6,11 @@ export type NodeId = string
 
 export type GraphNode =
   | { id: NodeId; kind: 'person'; name: string; image?: string; pop: number }
-  | { id: NodeId; kind: 'title'; name: string; type: TitleType; year?: number; image?: string }
+  | {
+      id: NodeId; kind: 'title'; name: string; type: TitleType; year?: number; image?: string
+      /** Position in the dataset; TMDB data is ordered most-voted first, so lower = better known. */
+      rank: number
+    }
 
 export interface Edge {
   role: 'cast' | 'crew'
@@ -47,9 +51,9 @@ export function buildGraph(data: Dataset): Graph {
     }
   }
 
-  for (const t of data.titles) {
+  for (const [rank, t] of data.titles.entries()) {
     const tid = titleId(t.id)
-    addNode({ id: tid, kind: 'title', name: t.name, type: t.type, year: t.year, image: t.img })
+    addNode({ id: tid, kind: 'title', name: t.name, type: t.type, year: t.year, image: t.img, rank })
     for (const pid of t.cast) link(addPerson(pid), tid, { role: 'cast', job: 'Actor' })
     for (const [pid, job] of t.crew) link(addPerson(pid), tid, { role: 'crew', job })
   }
@@ -127,6 +131,25 @@ export function isActor(g: Graph, id: NodeId): boolean {
   return false
 }
 
+/** How many titles in the dataset this person acted in. */
+export function castCredits(g: Graph, id: NodeId): number {
+  let n = 0
+  for (const edges of g.adj.get(id)!.values()) if (castOnly(edges)) n++
+  return n
+}
+
+/** The best-known title a person is credited on (acting preferred), for disambiguation. */
+export function knownFor(g: Graph, id: NodeId): GraphNode | undefined {
+  let best: { node: GraphNode; score: number } | undefined
+  for (const [nb, edges] of g.adj.get(id)!) {
+    const t = g.nodes.get(nb)!
+    if (t.kind !== 'title') continue
+    const score = t.rank + (castOnly(edges) ? 0 : 1e6)
+    if (!best || score < best.score) best = { node: t, score }
+  }
+  return best?.node
+}
+
 /** Number of titles between the two ends of a path. */
 export const titleHops = (path: NodeId[]) => (path.length - 1) / 2
 
@@ -147,12 +170,14 @@ export function seededRandom(seed: string): () => number {
 
 /**
  * Pick two well-known actors who aren't co-stars but can be connected through actors only.
- * `poolSize` limits candidates to the most popular actors so the names are recognizable.
+ * Candidates are the `poolSize` actors with the most acting credits in the dataset, which is a
+ * far better "recognizable" signal than TMDB popularity (that tracks what's trending this week).
  */
-export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 300): [NodeId, NodeId] {
+export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 250): [NodeId, NodeId] {
   const actors = [...g.nodes.values()]
     .filter((n): n is Extract<GraphNode, { kind: 'person' }> => n.kind === 'person' && isActor(g, n.id))
-    .sort((x, y) => y.pop - x.pop || x.id.localeCompare(y.id))
+    .map((n) => ({ ...n, credits: castCredits(g, n.id) }))
+    .sort((x, y) => y.credits - x.credits || y.pop - x.pop || x.id.localeCompare(y.id))
     .slice(0, poolSize)
   for (let i = 0; i < 1000; i++) {
     const a = actors[Math.floor(rand() * actors.length)]
@@ -175,15 +200,40 @@ export function touchesBoard(g: Graph, id: NodeId, board: Set<NodeId>): boolean 
   return false
 }
 
-/** Search names/titles: prefix/early matches first, then more popular/connected. */
+/**
+ * How well a name matches: 0 exact, 1 starts with the query as a whole word, 2 starts with it,
+ * 3 a later word starts with it, 4 contains it anywhere; -1 no match.
+ */
+function matchQuality(name: string, q: string): number {
+  const n = name.toLowerCase()
+  if (n === q) return 0
+  const at = n.indexOf(q)
+  if (at < 0) return -1
+  const wordEnd = !/[a-z0-9]/.test(n[q.length] ?? ' ')
+  if (at === 0) return wordEnd ? 1 : 2
+  // Strip a leading article so "matrix" ranks "The Matrix" like an exact match.
+  if (n.replace(/^(the|a|an) /, '') === q) return 0
+  if (/\b/.test(n[at - 1] + n[at]) && !/[a-z0-9]/.test(n[at - 1])) return 3
+  return 4
+}
+
+/**
+ * Rough "how well known" score on one scale for people and titles: a top-ranked title
+ * scores ~3000, and a person scores 80 per credit (Samuel L. Jackson ~3000).
+ */
+function fame(g: Graph, n: GraphNode): number {
+  return n.kind === 'title' ? Math.max(0, 3000 - n.rank) : g.adj.get(n.id)!.size * 80
+}
+
+/** Search names/titles: best match quality first, then better-known/more-connected. */
 export function search(g: Graph, query: string, exclude: Set<NodeId>, limit = 8): GraphNode[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
   const hits: [number, number, GraphNode][] = []
   for (const n of g.nodes.values()) {
     if (exclude.has(n.id)) continue
-    const at = n.name.toLowerCase().indexOf(q)
-    if (at >= 0) hits.push([at, g.adj.get(n.id)!.size, n])
+    const quality = matchQuality(n.name, q)
+    if (quality >= 0) hits.push([quality, fame(g, n), n])
   }
   hits.sort((x, y) => x[0] - y[0] || y[1] - x[1] || x[2].name.localeCompare(y[2].name))
   return hits.slice(0, limit).map(([, , n]) => n)

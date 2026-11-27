@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prototypeDataset } from './dataset.ts'
 import {
-  buildGraph, castOnly, hint, personId as p, pickPair, search, seededRandom, shortestPath, titleHops, titleId as t,
+  buildGraph, castOnly, hint, knownFor, personId as p, pickPair, search, seededRandom, shortestPath, titleHops, titleId as t,
 } from './graph.ts'
 
 const g = buildGraph(prototypeDataset())
@@ -64,4 +64,16 @@ test('seeded pairs are deterministic (daily puzzle)', () => {
   assert.deepEqual(pickPair(g, seededRandom('2026-11-27')), pickPair(g, seededRandom('2026-11-27')))
   const days = new Set(['a', 'b', 'c', 'd', 'e'].map((d) => pickPair(g, seededRandom(d)).join()))
   assert.ok(days.size > 1)
+})
+
+test('search: exact/whole-word matches beat partial ones', () => {
+  assert.equal(search(g, 'se7en', new Set())[0].name, 'Se7en')
+  assert.equal(search(g, 'matrix', new Set())[0].name, 'The Matrix') // leading article ignored
+  const tom = search(g, 'tom', new Set()).map((n) => n.name)
+  assert.equal(tom[0], 'Tom Hardy') // "Tom" as a whole first word
+})
+
+test('knownFor prefers an acting credit, then the best-ranked title', () => {
+  assert.equal(knownFor(g, p('Keanu Reeves'))!.name, 'The Matrix') // first in dataset order
+  assert.equal(knownFor(g, p('David Fincher'))!.name, 'Fight Club')
 })
