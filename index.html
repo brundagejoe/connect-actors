@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Connect Actors</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 720px; margin: 0 auto; padding: 16px; }
+    .actors { display: flex; gap: 16px; justify-content: space-between; align-items: center; }
+    .actor { text-align: center; flex: 1; }
+    .pic { width: 120px; height: 160px; margin: 0 auto 8px; background: #ddd; display: flex;
+           align-items: center; justify-content: center; font-size: 36px; object-fit: cover; }
+    .combo { position: relative; }
+    .combo input { width: 100%; box-sizing: border-box; padding: 8px; font-size: 16px; }
+    .suggestions { position: absolute; left: 0; right: 0; bottom: 100%; margin: 0; padding: 0;
+                   list-style: none; background: #fff; border: 1px solid #999; }
+    .suggestions li { padding: 6px 8px; cursor: pointer; }
+    .suggestions li[aria-selected="true"], .suggestions li:hover { background: #def; }
+    .result { border: 2px solid green; padding: 8px 12px; margin: 16px 0; }
+    .board-graph { width: 100%; height: auto; border: 1px solid #ccc; display: block; }
+    .legend { font-size: 13px; color: #555; }
+    .swatch { display: inline-block; width: 10px; height: 10px; border: 1px solid #333; vertical-align: middle; }
+    .swatch.round { border-radius: 50%; }
+    .message { min-height: 1.2em; color: #a33; }
+  </style>
+</head>
+<body>
+  <div id="app"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>
