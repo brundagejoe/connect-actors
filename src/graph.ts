@@ -143,11 +143,11 @@ export function leadCredits(g: Graph, id: NodeId, top = 5): number {
 
 /**
  * Pick two well-known actors who aren't co-stars but can be connected through actors only.
- * Candidates are the `poolSize` actors with the most lead roles (top-5 billing). Counting all
+ * Candidates are the `poolSize` (500) actors with the most lead roles (top-5 billing). Counting all
  * acting credits instead favors prolific bit-part and stunt performers, and TMDB popularity
  * tracks what's trending this week.
  */
-export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 250): [NodeId, NodeId] {
+export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 500): [NodeId, NodeId] {
   const actors = [...g.nodes.values()]
     .filter((n): n is Extract<GraphNode, { kind: 'person' }> => n.kind === 'person' && isActor(g, n.id))
     .map((n) => ({ ...n, leads: leadCredits(g, n.id), credits: castCredits(g, n.id) }))
