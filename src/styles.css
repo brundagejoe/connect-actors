@@ -188,3 +188,21 @@ a { color: inherit; }
   .trio .actor-name { font-size: 13px; }
   .won .stage.trio { grid-template-rows: auto; }
 }
+
+/* "Through someone": pick a person everyone must connect via */
+.modes { display: flex; align-items: center; gap: 16px; min-width: 0; }
+.through { display: inline-flex; align-items: center; gap: 6px; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; }
+.through.active { border-color: var(--accent); color: var(--accent); }
+.through.on { background: var(--accent); border-color: var(--accent); color: #fff; padding-left: 4px; }
+.through.on img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; }
+.through.on:not(:has(img)) { padding-left: 16px; }
+.hub-name { color: var(--accent); }
+.swatch.hub { background: var(--accent); border-radius: 50%; }
+.message.picking { color: var(--ink-soft); }
+
+@media (max-width: 700px) {
+  /* Wordmark + New pair on top, the two mode controls on a row below. */
+  .site-header { flex-wrap: wrap; row-gap: 8px; }
+  .modes { order: 3; flex-basis: 100%; justify-content: space-between; }
+  .through { max-width: 62vw; }
+}

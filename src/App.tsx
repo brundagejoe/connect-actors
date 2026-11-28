@@ -25,19 +25,38 @@ interface Game {
   n: number
   /** The dealt actors: two, or three in 3-actor mode. */
   ends: NodeId[]
+  /** Someone everyone has to connect through, if chosen. */
+  hub: NodeId | null
   board: Set<NodeId>
   /** How the board joins everyone, once it does. */
   yours: Connection | null
 }
 
 const MODE_KEY = 'connect-actors:count'
+const HUB_KEY = 'connect-actors:through'
+
+function load(key: string): string | null {
+  try {
+    return localStorage.getItem(key)
+  } catch {
+    return null
+  }
+}
+
+function save(key: string, value: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, value)
+  } catch {
+    // private mode etc.: the choice just won't stick
+  }
+}
+
+/** Everyone the board has to join: the actors, plus the "through" person. */
+const people = (game: Game) => (game.hub ? [...game.ends, game.hub] : game.ends)
 
 function savedCount(): 2 | 3 {
-  try {
-    return localStorage.getItem(MODE_KEY) === '3' ? 3 : 2
-  } catch {
-    return 2
-  }
+  return load(MODE_KEY) === '3' ? 3 : 2
 }
 
 /** "A", "A and B", "A, B, and C" */
@@ -53,11 +72,16 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
   const node = (id: NodeId) => g.nodes.get(id)!
 
   let count = savedCount()
+  const savedHub = load(HUB_KEY)
+  let hub: NodeId | null = savedHub && g.nodes.get(savedHub)?.kind === 'person' ? savedHub : null
+  /** Choosing the "through" person: the dock's input searches people for it instead. */
+  let picking = false
 
-  function newGame(): Game {
-    const ends = pickActors(g, count)
-    return { n: ++gameCount, ends, board: new Set(ends), yours: null }
+  function deal(ends: NodeId[]): Game {
+    return { n: ++gameCount, ends, hub, board: new Set(hub ? [...ends, hub] : ends), yours: null }
   }
+
+  const newGame = () => deal(pickActors(g, count, Math.random, 500, new Set(hub ? [hub] : [])))
 
   let game = newGame()
   let message = ''
@@ -70,17 +94,23 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
 
   function setCount(next: 2 | 3) {
     count = next
-    try {
-      localStorage.setItem(MODE_KEY, String(next))
-    } catch {
-      // private mode etc.: the choice just won't stick
-    }
+    save(MODE_KEY, String(next))
     start()
+  }
+
+  /** Set or clear the "through" person; keeps the same actors unless one of them was picked. */
+  function setHub(id: NodeId | null) {
+    hub = id
+    picking = false
+    save(HUB_KEY, id)
+    game = id && game.ends.includes(id) ? newGame() : deal(game.ends)
+    message = ''
+    handle.update()
   }
 
   function add(id: NodeId) {
     game.board.add(id)
-    game.yours = connectAll(g, game.ends, { nodeOk: (x) => game.board.has(x) })
+    game.yours = connectAll(g, people(game), { nodeOk: (x) => game.board.has(x) })
   }
 
   function choose(id: NodeId) {
@@ -98,17 +128,36 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
     const won = game.yours !== null
     const [a, b, c] = game.ends
     const trio = c !== undefined // shown A, C, B: left to right, as in the graph
+    const through = game.hub ? node(game.hub) : null
+    const togglePicking = () => {
+      picking = !picking
+      handle.update()
+    }
     // One screen, no page scroll: header / prompt / stage (portraits + graph) / dock.
     return (
       <div class={won ? 'app won' : 'app'}>
         <header class="site-header">
           <span class="wordmark">Connect Actors</span>
-          <label class="switch">
-            <input type="checkbox" role="switch" checked={trio}
-              mix={on('change', (e) => setCount(e.currentTarget.checked ? 3 : 2))} />
-            <span class="track" aria-hidden="true" />
-            3 actors
-          </label>
+          <div class="modes">
+            {through ? (
+              <button type="button" class="pill through on" aria-label={`Stop requiring ${through.name}`}
+                mix={on('click', () => setHub(null))}>
+                {imageUrl(through.image, 'w45') && <img src={imageUrl(through.image, 'w45')} alt="" />}
+                Through {through.name} <span aria-hidden="true">×</span>
+              </button>
+            ) : (
+              <button type="button" class={picking ? 'pill through active' : 'pill through'}
+                aria-pressed={picking} mix={on('click', togglePicking)}>
+                Through someone…
+              </button>
+            )}
+            <label class="switch">
+              <input type="checkbox" role="switch" checked={trio}
+                mix={on('change', (e) => setCount(e.currentTarget.checked ? 3 : 2))} />
+              <span class="track" aria-hidden="true" />
+              3 actors
+            </label>
+          </div>
           <button type="button" class="pill" mix={on('click', start)}>{trio ? 'New trio' : 'New pair'}</button>
         </header>
 
@@ -116,35 +165,46 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
           <span class="hero-lead">
             {trio ? `Connect ${listNames([a, c, b].map((id) => node(id).name))}` : `Connect ${node(a).name} to ${node(b).name}`}
           </span>{' '}
-          through the movies, shows, and people between them.
+          {through ? (
+            <>through <span class="hero-lead hub-name">{through.name}</span>.</>
+          ) : 'through the movies, shows, and people between them.'}
         </h1>
 
         <section class={trio ? 'stage trio' : 'stage'}>
           <ActorCard g={g} id={a} side="a" />
           {trio && <ActorCard g={g} id={c} side="c" />}
           <div class="card graph-card">
-            {game.board.size === game.ends.length && (
+            {game.board.size === people(game).length && (
               <p class="empty">
-                Name a movie, show, or person connected to {trio ? 'any of the actors' : 'either actor'}.
+                Name a movie, show, or person connected to {trio || through ? 'anyone on the board' : 'either actor'}.
               </p>
             )}
-            <BoardGraph key={game.n} g={g} ends={game.ends} board={game.board}
-              paths={game.yours ? [game.yours.main, game.yours.branch] : []} />
+            <BoardGraph key={game.n} g={g} ends={game.ends} hub={game.hub} board={game.board}
+              paths={game.yours?.chains ?? []} />
             <p class="legend">
               <span class="swatch movie" /> Movie <span class="swatch tv" /> TV
               <span class="swatch person" /> Person
+              {through && <><span class="swatch hub" /> Through</>}
             </p>
           </div>
           <ActorCard g={g} id={b} side="b" />
         </section>
 
         <div class="dock">
-          {won ? (
+          {picking ? (
+            <>
+              <p class="message picking" role="status">
+                Who should everyone connect through? Pick any actor or crew member.
+              </p>
+              <GuessBox key="through" g={g} exclude={new Set()} onChoose={setHub} onCancel={togglePicking}
+                people placeholder="Search for a person…" />
+            </>
+          ) : won ? (
             <Result g={g} game={game} onNewPair={start} />
           ) : (
             <>
               <p class="message" role="status">{message}</p>
-              <GuessBox g={g} exclude={game.board} onChoose={choose} />
+              <GuessBox key="guess" g={g} exclude={game.board} onChoose={choose} />
             </>
           )}
           <footer class="site-footer">
@@ -194,10 +254,10 @@ interface ResultRow { label: string; note?: string; conn: Connection | null; sam
 
 /** Your connection, then the two reference connections, each on its own labeled row. */
 function resultRows(
-  trio: boolean, yours: Connection, best: Connection, bestActors: Connection | null,
+  several: boolean, yours: Connection, best: Connection, bestActors: Connection | null,
 ): ResultRow[] {
   return [
-    { label: trio ? 'Your connection' : 'Your path', conn: yours },
+    { label: several ? 'Your connection' : 'Your path', conn: yours },
     {
       label: 'Shortest', note: 'any connection, actors or crew', conn: best,
       sameAs: sameConnection(best, yours) ? 'Same as yours.' : undefined,
@@ -218,8 +278,8 @@ function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>)
     if (solved?.n !== game.n) {
       solved = {
         n: game.n,
-        best: connectAll(g, game.ends)!,
-        bestActors: connectAll(g, game.ends, { edgeOk: castOnly }),
+        best: connectAll(g, people(game))!,
+        bestActors: connectAll(g, people(game), { edgeOk: castOnly }),
       }
     }
     const yours = game.yours!
@@ -232,7 +292,7 @@ function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>)
           <button type="button" class="pill dark" mix={on('click', handle.props.onNewPair)}>Play again</button>
         </div>
         {titles === connectionTitles(g, best) && <p class="result-sub">That's the shortest possible.</p>}
-        {resultRows(game.ends.length > 2, yours, best, bestActors).map((row) => (
+        {resultRows(people(game).length > 2, yours, best, bestActors).map((row) => (
           <div class="path-row" key={`${row.label} ${row.note ?? ''}`}>
             <div class="path-tags">
               {row.label}
@@ -249,19 +309,20 @@ function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>)
   }
 }
 
-/** The main chain, plus the branch out to a third actor on its own line. */
+/** The main chain, then each branch out to someone else on its own line. */
 function ConnectionChain(handle: Handle<{ g: Graph; conn: Connection }>) {
   return () => {
     const { g, conn } = handle.props
+    const [main, ...branches] = conn.chains
     return (
       <>
-        <PathChain g={g} path={conn.main} />
-        {conn.branch.length > 0 && (
+        <PathChain g={g} path={main} />
+        {branches.map((branch) => (
           <div class="branch">
             <span class="link" aria-label="branching from">↳</span>
-            <PathChain g={g} path={conn.branch} />
+            <PathChain g={g} path={branch} />
           </div>
-        )}
+        ))}
       </>
     )
   }
@@ -293,18 +354,31 @@ function PathChain(handle: Handle<{ g: Graph; path: NodeId[] }>) {
 }
 
 /** Text input with a suggestion listbox (ARIA combobox pattern). */
-function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id: NodeId) => void }>) {
+interface GuessBoxProps {
+  g: Graph
+  exclude: Set<NodeId>
+  onChoose: (id: NodeId) => void
+  /** Escape with nothing to close. */
+  onCancel?: () => void
+  /** Suggest people only (choosing the "through" person). */
+  people?: boolean
+  placeholder?: string
+}
+
+function GuessBox(handle: Handle<GuessBoxProps>) {
   let query = ''
   let active = 0
   let open = false
   let input: HTMLInputElement | undefined
-  // Only people who share a name with someone else get a "known for" title, to tell them apart
-  // (showing it for everyone would give away connections).
+  // While playing, only people who share a name with someone else get a "known for" title, to
+  // tell them apart (showing it for everyone would give away connections).
   const sharedNames = duplicateNames(handle.props.g)
 
   handle.queueTask(() => input?.focus())
 
-  const matches = () => (open ? search(handle.props.g, query, handle.props.exclude) : [])
+  const isPerson = (n: GraphNode) => n.kind === 'person'
+  const matches = () =>
+    open ? search(handle.props.g, query, handle.props.exclude, 8, handle.props.people ? isPerson : undefined) : []
 
   function pick(id: NodeId) {
     query = ''
@@ -332,7 +406,7 @@ function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id
                 })}
               >
                 {label(n)} <span class="kind">· {kindLabel(n)}</span>
-                {n.kind === 'person' && sharedNames.has(n.name) && knownFor(handle.props.g, n.id) && (
+                {n.kind === 'person' && (handle.props.people || sharedNames.has(n.name)) && knownFor(handle.props.g, n.id) && (
                   <span class="known"> — {label(knownFor(handle.props.g, n.id)!)}</span>
                 )}
               </li>
@@ -346,7 +420,7 @@ function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id
           aria-expanded={list.length > 0}
           aria-activedescendant={list.length > 0 ? `${listId}-${active}` : undefined}
           autocomplete="off"
-          placeholder="Type a movie, show, actor, or crew member…"
+          placeholder={handle.props.placeholder ?? 'Type a movie, show, actor, or crew member…'}
           value={query}
           mix={[
             ref((el) => (input = el)),
@@ -358,7 +432,10 @@ function GuessBox(handle: Handle<{ g: Graph; exclude: Set<NodeId>; onChoose: (id
             }),
             on('keydown', (e) => {
               const l = matches()
-              if (!l.length) return
+              if (!l.length) {
+                if (e.key === 'Escape') handle.props.onCancel?.()
+                return
+              }
               if (e.key === 'ArrowDown') active = (active + 1) % l.length
               else if (e.key === 'ArrowUp') active = (active - 1 + l.length) % l.length
               else if (e.key === 'Enter') return pick(l[active].id)

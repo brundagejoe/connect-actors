@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prototypeDataset } from './dataset.ts'
 import {
-  buildGraph, castOnly, connectAll, connectionTitles, knownFor, personId as p, pickActors, pickPair, search, shortestPath, titleHops, titleId as t,
+  buildGraph, castOnly, connectAll, connectionNodes, connectionTitles, knownFor, personId as p, pickActors, pickPair, search, shortestPath, titleHops, titleId as t,
 } from './graph.ts'
 
 const g = buildGraph(prototypeDataset())
@@ -64,14 +64,15 @@ test('connectAll joins three actors with the smallest tree', () => {
   // All three are in Speed: one title, the third actor branches off it.
   const c = connectAll(g, [p('Keanu Reeves'), p('Sandra Bullock'), p('Dennis Hopper')])!
   assert.equal(connectionTitles(g, c), 1)
-  assert.equal(c.branch.length, 2)
-  assert.equal(c.branch[0], t('Speed'))
-  assert.ok(c.main.includes(t('Speed')))
+  assert.equal(c.chains.length, 2)
+  assert.deepEqual(c.chains[1].length, 2)
+  assert.equal(c.chains[1][0], t('Speed'))
+  assert.ok(c.chains[0].includes(t('Speed')))
   // Sandra sits between Keanu and Clooney: one chain, no branch.
   const d = connectAll(g, [p('Keanu Reeves'), p('George Clooney'), p('Sandra Bullock')])!
-  assert.deepEqual(d.branch, [])
-  assert.equal(d.main.length, 5)
-  assert.ok(d.main.includes(p('Sandra Bullock')))
+  assert.equal(d.chains.length, 1)
+  assert.equal(d.chains[0].length, 5)
+  assert.ok(d.chains[0].includes(p('Sandra Bullock')))
   // Restricted to a board that can't reach Clooney: no connection.
   const board = new Set([p('Keanu Reeves'), p('George Clooney'), p('Sandra Bullock'), t('Speed')])
   assert.equal(connectAll(g, [p('Keanu Reeves'), p('George Clooney'), p('Sandra Bullock')], { nodeOk: (n) => board.has(n) }), null)
@@ -84,5 +85,41 @@ test('pickActors deals three distinct, non-co-star actors', () => {
     for (const a of ids) for (const b of ids) {
       if (a !== b) assert.ok(titleHops(shortestPath(g, a, b, { edgeOk: castOnly })!) >= 2)
     }
+  }
+})
+
+/** Smallest number of nodes in any connected subgraph containing `people` (brute force). */
+function bruteMinNodes(people: string[]): number {
+  // Grow connected sets from the first person, breadth-first by size; fine for tiny answers.
+  let frontier = [new Set([people[0]])]
+  for (let size = 1; size <= 9 && frontier.length; size++) {
+    for (const set of frontier) if (people.every((x) => set.has(x))) return size
+    const next = new Map<string, Set<string>>()
+    for (const set of frontier) {
+      for (const id of set) for (const nb of g.adj.get(id)!.keys()) {
+        if (set.has(nb)) continue
+        const grown = new Set(set).add(nb)
+        next.set([...grown].sort().join('|'), grown)
+      }
+    }
+    frontier = [...next.values()]
+  }
+  return Infinity
+}
+
+test('connectAll with a required person in the middle (3 and 4 people) is minimal', () => {
+  const cases = [
+    [p('Keanu Reeves'), p('George Clooney'), p('Dennis Hopper')],
+    [p('Keanu Reeves'), p('George Clooney'), p('Dennis Hopper'), p('Laurence Fishburne')],
+    [p('Keanu Reeves'), p('Sandra Bullock'), p('Willem Dafoe'), p('George Clooney')],
+  ]
+  for (const people of cases) {
+    const c = connectAll(g, people)!
+    const nodes = connectionNodes(c)
+    for (const x of people) assert.ok(nodes.has(x), `${x} is in the tree`)
+    assert.equal(nodes.size, bruteMinNodes(people), people.join())
+    // Every chain after the first starts on something already shown.
+    const shown = new Set(c.chains[0])
+    for (const chain of c.chains.slice(1)) { assert.ok(shown.has(chain[0])); chain.forEach((id) => shown.add(id)) }
   }
 })

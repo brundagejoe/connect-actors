@@ -165,11 +165,13 @@ export function actorPool(g: Graph, poolSize = 500): NodeId[] {
 }
 
 /**
- * Deal `count` (2 or 3) well-known actors from the pool, no two of them co-stars, every pair
- * connectable through actors only.
+ * Deal `count` (2 or 3) well-known actors from the pool (skipping `exclude`), no two of them
+ * co-stars, every pair connectable through actors only.
  */
-export function pickActors(g: Graph, count = 2, rand: () => number = Math.random, poolSize = 500): NodeId[] {
-  const pool = actorPool(g, poolSize)
+export function pickActors(
+  g: Graph, count = 2, rand: () => number = Math.random, poolSize = 500, exclude: Set<NodeId> = new Set(),
+): NodeId[] {
+  const pool = actorPool(g, poolSize).filter((id) => !exclude.has(id))
   for (let i = 0; i < 1000; i++) {
     const picked = new Set(Array.from({ length: count }, () => pool[Math.floor(rand() * pool.length)]))
     if (picked.size < count) continue
@@ -188,66 +190,173 @@ export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 
 }
 
 /**
- * How a set of actors is joined: a chain between two of them, plus (for a third actor) a branch
- * from a node on that chain out to them. `branch` is empty when everyone sits on the chain.
+ * How a set of people is joined, as chains for display: the first runs between two of them, and
+ * each later one branches from a node already shown out to someone not yet on it.
  */
-export interface Connection { main: NodeId[]; branch: NodeId[] }
+export interface Connection { chains: NodeId[][] }
 
-function bfs(g: Graph, start: NodeId, opts: PathOptions) {
+/** The graph as flat integer arrays, so the whole-graph searches below stay fast. */
+interface Csr { ids: NodeId[]; index: Map<NodeId, number>; start: Int32Array; nbr: Int32Array; credits: Edge[][] }
+const csrs = new WeakMap<Graph, Csr>()
+
+function csr(g: Graph): Csr {
+  let c = csrs.get(g)
+  if (c) return c
+  const ids = [...g.nodes.keys()]
+  const index = new Map(ids.map((id, i) => [id, i]))
+  const start = new Int32Array(ids.length + 1)
+  ids.forEach((id, i) => (start[i + 1] = start[i] + g.adj.get(id)!.size))
+  const nbr = new Int32Array(start[ids.length])
+  const credits: Edge[][] = new Array(start[ids.length])
+  ids.forEach((id, i) => {
+    let k = start[i]
+    for (const [nb, edges] of g.adj.get(id)!) { nbr[k] = index.get(nb)!; credits[k++] = edges }
+  })
+  c = { ids, index, start, nbr, credits }
+  csrs.set(g, c)
+  return c
+}
+
+/**
+ * Unweighted shortest distances from sources that start at given distances (`init`, Infinity
+ * elsewhere). `prev` walks back toward whichever source a node was reached from.
+ */
+function spread(c: Csr, init: Float64Array, opts: PathOptions) {
   const nodeOk = opts.nodeOk ?? (() => true)
   const edgeOk = opts.edgeOk ?? (() => true)
-  const dist = new Map<NodeId, number>([[start, 0]])
-  const prev = new Map<NodeId, NodeId | null>([[start, null]])
-  const queue = [start]
-  for (let i = 0; i < queue.length; i++) {
-    const cur = queue[i]
-    const d = dist.get(cur)! + 1
-    for (const [nb, edges] of g.adj.get(cur)!) {
-      if (dist.has(nb) || !nodeOk(nb) || !edgeOk(edges)) continue
-      dist.set(nb, d)
-      prev.set(nb, cur)
-      queue.push(nb)
+  const n = c.ids.length
+  const dist = Float64Array.from(init)
+  const prev = new Int32Array(n).fill(-1)
+  const buckets: number[][] = []
+  for (let i = 0; i < n; i++) if (init[i] < Infinity) (buckets[init[i]] ??= []).push(i)
+  for (let d = 0; d < buckets.length; d++) {
+    const bucket = buckets[d]
+    if (!bucket) continue
+    for (let q = 0; q < bucket.length; q++) {
+      const i = bucket[q]
+      if (dist[i] < d) continue // reached more cheaply since it was queued
+      for (let k = c.start[i]; k < c.start[i + 1]; k++) {
+        const j = c.nbr[k]
+        if (d + 1 >= dist[j] || !nodeOk(c.ids[j]) || !edgeOk(c.credits[k])) continue
+        dist[j] = d + 1
+        prev[j] = i
+        ;(buckets[d + 1] ??= []).push(j)
+      }
     }
   }
   return { dist, prev }
 }
 
-/**
- * The smallest tree joining all `ends` (2 or 3 nodes). For three ends the best tree is three
- * shortest paths out from one meeting node, so we BFS from each end and pick the node with the
- * smallest total distance.
- */
-export function connectAll(g: Graph, ends: NodeId[], opts: PathOptions = {}): Connection | null {
-  if (ends.length === 2) {
-    const p = shortestPath(g, ends[0], ends[1], opts)
-    return p && { main: p, branch: [] }
-  }
-  const trees = ends.map((e) => bfs(g, e, opts))
-  let hub: NodeId | null = null
-  let best = Infinity
-  for (const [v, d0] of trees[0].dist) {
-    let sum = d0
-    for (const t of trees.slice(1)) sum += t.dist.get(v) ?? Infinity
-    if (sum < best) { best = sum; hub = v }
-  }
-  if (hub === null) return null
-  // Each leg runs from the hub out to one end.
-  const legs = trees.map((t) => {
-    const leg: NodeId[] = []
-    for (let n: NodeId | null = hub; n !== null; n = t.prev.get(n)!) leg.push(n)
-    return leg
-  })
-  // The two longest legs make the chain (kept in deal order); the shortest is the branch.
-  const byLength = legs.map((_, i) => i).sort((i, j) => legs[j].length - legs[i].length || i - j)
-  const [i, j] = byLength.slice(0, 2).sort((x, y) => x - y)
-  const k = byLength[2]
-  return {
-    main: [...legs[i]].reverse().concat(legs[j].slice(1)),
-    branch: legs[k].length > 1 ? legs[k] : [],
-  }
+function bfsFrom(c: Csr, from: number, opts: PathOptions) {
+  const init = new Float64Array(c.ids.length).fill(Infinity)
+  init[from] = 0
+  return spread(c, init, opts)
 }
 
-export const connectionNodes = (c: Connection) => new Set([...c.main, ...c.branch])
+/** Follow `prev` from a node back to its source. */
+function walk(prev: Int32Array, from: number): number[] {
+  const out: number[] = []
+  for (let i = from; i !== -1; i = prev[i]) out.push(i)
+  return out
+}
+
+function argmin(n: number, cost: (i: number) => number): [number, number] {
+  let best = -1, bestCost = Infinity
+  for (let i = 0; i < n; i++) {
+    const v = cost(i)
+    if (v < bestCost) { bestCost = v; best = i }
+  }
+  return [best, bestCost]
+}
+
+/**
+ * The smallest tree joining all `people` (2 to 4 nodes), exactly. Any such tree has at most two
+ * branching nodes, so:
+ * - 3 people: three shortest legs out from one meeting node u.
+ * - 4 people: split them into pairs {P, Q} and {R, S}; P and Q meet at u, R and S meet at v, and
+ *   u and v are joined by a shortest path (u = v covers a single 4-way junction). For each of
+ *   the three splits, one multi-source search finds the best v for every u at once.
+ */
+export function connectAll(g: Graph, people: NodeId[], opts: PathOptions = {}): Connection | null {
+  const c = csr(g)
+  const n = c.ids.length
+  const t = people.map((id) => c.index.get(id)!)
+  const from = t.map((i) => bfsFrom(c, i, opts))
+  const d = (k: number, i: number) => from[k].dist[i]
+  let legs: number[][]
+
+  if (t.length === 2) {
+    if (d(0, t[1]) === Infinity) return null
+    legs = [walk(from[0].prev, t[1])]
+  } else if (t.length === 3) {
+    const [u, cost] = argmin(n, (i) => d(0, i) + d(1, i) + d(2, i))
+    if (cost === Infinity) return null
+    legs = from.map((f) => walk(f.prev, u))
+  } else if (t.length === 4) {
+    let best: { cost: number; legs: () => number[][] } | undefined
+    for (const [p, q, r, s] of [[0, 1, 2, 3], [0, 2, 1, 3], [0, 3, 1, 2]]) {
+      const pair = new Float64Array(n)
+      for (let i = 0; i < n; i++) pair[i] = d(r, i) + d(s, i)
+      const join = spread(c, pair, opts) // join.dist[u] = min over v of d(u, v) + d(r, v) + d(s, v)
+      const [u, cost] = argmin(n, (i) => d(p, i) + d(q, i) + join.dist[i])
+      if (cost < (best?.cost ?? Infinity)) {
+        best = {
+          cost,
+          legs: () => {
+            const uv = walk(join.prev, u)
+            const v = uv[uv.length - 1]
+            return [walk(from[p].prev, u), walk(from[q].prev, u), uv, walk(from[r].prev, v), walk(from[s].prev, v)]
+          },
+        }
+      }
+    }
+    if (!best) return null
+    legs = best.legs()
+  } else {
+    throw new Error('connectAll supports 2 to 4 people')
+  }
+  return toChains(legs.map((leg) => leg.map((i) => c.ids[i])), people)
+}
+
+/** Lay a tree (given as overlapping paths) out as display chains. */
+function toChains(legs: NodeId[][], people: NodeId[]): Connection {
+  const adj = new Map<NodeId, Set<NodeId>>()
+  for (const leg of legs) {
+    leg.forEach((id) => adj.has(id) || adj.set(id, new Set()))
+    for (let i = 1; i < leg.length; i++) { adj.get(leg[i - 1])!.add(leg[i]); adj.get(leg[i])!.add(leg[i - 1]) }
+  }
+  /** Path within the tree from any of `starts` to `goal`. */
+  const pathIn = (starts: Iterable<NodeId>, goal: NodeId): NodeId[] => {
+    const prev = new Map<NodeId, NodeId | null>()
+    const queue: NodeId[] = []
+    for (const s of starts) { prev.set(s, null); queue.push(s) }
+    for (let i = 0; i < queue.length && !prev.has(goal); i++) {
+      for (const nb of adj.get(queue[i])!) if (!prev.has(nb)) { prev.set(nb, queue[i]); queue.push(nb) }
+    }
+    const out: NodeId[] = []
+    for (let x: NodeId | null = goal; x !== null; x = prev.get(x)!) out.unshift(x)
+    return out
+  }
+  // The longest person-to-person run is the main chain (first such pair wins ties).
+  let main: NodeId[] = [people[0]]
+  for (let i = 0; i < people.length; i++) {
+    for (let j = i + 1; j < people.length; j++) {
+      const p = pathIn([people[i]], people[j])
+      if (p.length > main.length) main = p
+    }
+  }
+  const chains = [main]
+  const shown = new Set(main)
+  for (const person of people) {
+    if (shown.has(person)) continue
+    const branch = pathIn(shown, person)
+    chains.push(branch)
+    branch.forEach((id) => shown.add(id))
+  }
+  return { chains }
+}
+
+export const connectionNodes = (c: Connection) => new Set(c.chains.flat())
 
 /** Number of titles used to join everyone. */
 export function connectionTitles(g: Graph, c: Connection): number {
@@ -321,14 +430,16 @@ function searchIndex(g: Graph): SearchIndex {
 }
 
 /** Search names/titles: best match quality first, then better-known/more-connected. */
-export function search(g: Graph, query: string, exclude: Set<NodeId>, limit = 8): GraphNode[] {
+export function search(
+  g: Graph, query: string, exclude: Set<NodeId>, limit = 8, accept: (n: GraphNode) => boolean = () => true,
+): GraphNode[] {
   const q = query.trim().toLowerCase()
   if (!q) return []
   const { nodes, lower, bare, fame } = searchIndex(g)
   const hits: [number, number, GraphNode][] = []
   for (let i = 0; i < nodes.length; i++) {
     if (!lower[i].includes(q) && bare[i] !== q) continue
-    if (exclude.has(nodes[i].id)) continue
+    if (exclude.has(nodes[i].id) || !accept(nodes[i])) continue
     hits.push([matchQuality(lower[i], bare[i], q), fame[i], nodes[i]])
   }
   hits.sort((x, y) => x[0] - y[0] || y[1] - x[1] || x[2].name.localeCompare(y[2].name))

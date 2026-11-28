@@ -12,6 +12,8 @@ interface Props {
   g: Graph
   /** The dealt actors (2 or 3), pinned in place. */
   ends: NodeId[]
+  /** Someone everyone must connect through, pinned in the middle. */
+  hub?: NodeId | null
   /** Every node on the board, including the ends. */
   board: Set<NodeId>
   /** Chains of node ids that join everyone, highlighted once connected. */
@@ -58,6 +60,8 @@ export function BoardGraph(handle: Handle<Props>) {
     l.pin(a, { x: inset, y })
     l.pin(b, { x: along - inset, y })
     if (c) l.pin(c, { x: along / 2, y: Math.max(20, Math.min(44, across * 0.12)) })
+    const { hub } = handle.props
+    if (hub) l.pin(hub, { x: along / 2, y: c ? across * 0.42 : across / 2 })
   }
 
   /** Layout coordinates -> canvas coordinates. */
@@ -120,9 +124,14 @@ export function BoardGraph(handle: Handle<Props>) {
   function labelFor(id: NodeId, p: Point) {
     const [a, b, c] = handle.props.ends
     if (id === c) return { x: p.x + 20, y: p.y + 5, anchor: 'start' as const }
+    if (id === handle.props.hub) {
+      return vertical
+        ? { x: p.x + 20, y: p.y + 5, anchor: 'start' as const }
+        : { x: p.x, y: p.y + 32, anchor: 'middle' as const }
+    }
     if (vertical) {
       if (id === a) return { x: p.x, y: p.y - 22, anchor: 'middle' as const }
-      if (id === b) return { x: p.x, y: p.y + 32, anchor: 'middle' as const }
+      if (id === b) return { x: p.x + 22, y: p.y + 5, anchor: 'start' as const } // clear of the legend
       // Names sit on whichever side of the centre line has more room.
       const right = p.x <= W / 2
       return { x: p.x + (right ? 14 : -14), y: p.y + 4, anchor: right ? ('start' as const) : ('end' as const) }
@@ -130,11 +139,14 @@ export function BoardGraph(handle: Handle<Props>) {
     // Actors sit near the edges: label above the dot (clear of the chain), growing inward.
     if (id === a) return { x: p.x - 14, y: p.y - 22, anchor: 'start' as const }
     if (id === b) return { x: p.x + 14, y: p.y - 22, anchor: 'end' as const }
+    // Near the sides, grow the name inward so it isn't cut off.
+    if (p.x < 70) return { x: p.x - 10, y: p.y + 24, anchor: 'start' as const }
+    if (p.x > W - 70) return { x: p.x + 10, y: p.y + 24, anchor: 'end' as const }
     return { x: p.x, y: p.y + 24, anchor: 'middle' as const }
   }
 
   return () => {
-    const { g, ends, board, paths = [] } = handle.props
+    const { g, ends, hub, board, paths = [] } = handle.props
     const edges = edgesOf()
     layout.setGraph([...board], edges)
     if (!layout.settled) handle.queueTask(animate)
@@ -165,14 +177,15 @@ export function BoardGraph(handle: Handle<Props>) {
         {[...board].map((id) => {
           const n = g.nodes.get(id)!
           const p = pos(id)
-          const end = ends.includes(id)
+          const isHub = id === hub
+          const end = ends.includes(id) || isHub
           const l = labelFor(id, p)
           return (
             <g key={id}>
               <title>{n.name}</title>
               {n.kind === 'person' ? (
                 <circle cx={p.x} cy={p.y} r={end ? 14 : 9}
-                  fill={end ? 'var(--end)' : 'var(--person)'} stroke="var(--ink)" stroke-width={1} />
+                  fill={isHub ? 'var(--accent)' : end ? 'var(--end)' : 'var(--person)'} stroke="var(--ink)" stroke-width={1} />
               ) : (
                 <rect x={p.x - 9} y={p.y - 9} width={18} height={18} rx={3}
                   fill={n.type === 'tv' ? 'var(--tv)' : 'var(--movie)'} stroke="var(--ink)" stroke-width={1} />
