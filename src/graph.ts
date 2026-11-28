@@ -15,6 +15,8 @@ export type GraphNode =
 export interface Edge {
   role: 'cast' | 'crew'
   job: string
+  /** For regular cast credits: 0-based billing position on that title. */
+  billing?: number
 }
 
 export interface Graph {
@@ -54,7 +56,7 @@ export function buildGraph(data: Dataset): Graph {
   for (const [rank, t] of data.titles.entries()) {
     const tid = titleId(t.id)
     addNode({ id: tid, kind: 'title', name: t.name, type: t.type, year: t.year, image: t.img, rank })
-    for (const pid of t.cast) link(addPerson(pid), tid, { role: 'cast', job: 'Actor' })
+    t.cast.forEach((pid, billing) => link(addPerson(pid), tid, { role: 'cast', job: 'Actor', billing }))
     for (const pid of t.guests ?? []) link(addPerson(pid), tid, { role: 'cast', job: 'Guest star' })
     for (const [pid, job] of t.crew) link(addPerson(pid), tid, { role: 'crew', job })
   }
@@ -130,16 +132,26 @@ export function knownFor(g: Graph, id: NodeId): GraphNode | undefined {
 /** Number of titles between the two ends of a path. */
 export const titleHops = (path: NodeId[]) => (path.length - 1) / 2
 
+/** Titles where this person is billed in the top `top` cast: a "lead" credit. */
+export function leadCredits(g: Graph, id: NodeId, top = 5): number {
+  let n = 0
+  for (const edges of g.adj.get(id)!.values()) {
+    if (edges.some((e) => e.role === 'cast' && e.billing !== undefined && e.billing < top)) n++
+  }
+  return n
+}
+
 /**
  * Pick two well-known actors who aren't co-stars but can be connected through actors only.
- * Candidates are the `poolSize` actors with the most acting credits in the dataset, which is a
- * far better "recognizable" signal than TMDB popularity (that tracks what's trending this week).
+ * Candidates are the `poolSize` actors with the most lead roles (top-5 billing). Counting all
+ * acting credits instead favors prolific bit-part and stunt performers, and TMDB popularity
+ * tracks what's trending this week.
  */
 export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 250): [NodeId, NodeId] {
   const actors = [...g.nodes.values()]
     .filter((n): n is Extract<GraphNode, { kind: 'person' }> => n.kind === 'person' && isActor(g, n.id))
-    .map((n) => ({ ...n, credits: castCredits(g, n.id) }))
-    .sort((x, y) => y.credits - x.credits || y.pop - x.pop || x.id.localeCompare(y.id))
+    .map((n) => ({ ...n, leads: leadCredits(g, n.id), credits: castCredits(g, n.id) }))
+    .sort((x, y) => y.leads - x.leads || y.credits - x.credits || y.pop - x.pop || x.id.localeCompare(y.id))
     .slice(0, poolSize)
   for (let i = 0; i < 1000; i++) {
     const a = actors[Math.floor(rand() * actors.length)]
