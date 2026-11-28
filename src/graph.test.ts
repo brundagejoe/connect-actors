@@ -2,7 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { prototypeDataset } from './dataset.ts'
 import {
-  buildGraph, castOnly, knownFor, personId as p, pickPair, search, shortestPath, titleHops, titleId as t,
+  buildGraph, castOnly, connectAll, connectionTitles, knownFor, personId as p, pickActors, pickPair, search, shortestPath, titleHops, titleId as t,
 } from './graph.ts'
 
 const g = buildGraph(prototypeDataset())
@@ -58,4 +58,31 @@ test('search: exact/whole-word matches beat partial ones', () => {
 test('knownFor prefers an acting credit, then the best-ranked title', () => {
   assert.equal(knownFor(g, p('Keanu Reeves'))!.name, 'The Matrix') // first in dataset order
   assert.equal(knownFor(g, p('David Fincher'))!.name, 'Fight Club')
+})
+
+test('connectAll joins three actors with the smallest tree', () => {
+  // All three are in Speed: one title, the third actor branches off it.
+  const c = connectAll(g, [p('Keanu Reeves'), p('Sandra Bullock'), p('Dennis Hopper')])!
+  assert.equal(connectionTitles(g, c), 1)
+  assert.equal(c.branch.length, 2)
+  assert.equal(c.branch[0], t('Speed'))
+  assert.ok(c.main.includes(t('Speed')))
+  // Sandra sits between Keanu and Clooney: one chain, no branch.
+  const d = connectAll(g, [p('Keanu Reeves'), p('George Clooney'), p('Sandra Bullock')])!
+  assert.deepEqual(d.branch, [])
+  assert.equal(d.main.length, 5)
+  assert.ok(d.main.includes(p('Sandra Bullock')))
+  // Restricted to a board that can't reach Clooney: no connection.
+  const board = new Set([p('Keanu Reeves'), p('George Clooney'), p('Sandra Bullock'), t('Speed')])
+  assert.equal(connectAll(g, [p('Keanu Reeves'), p('George Clooney'), p('Sandra Bullock')], { nodeOk: (n) => board.has(n) }), null)
+})
+
+test('pickActors deals three distinct, non-co-star actors', () => {
+  for (let i = 0; i < 20; i++) {
+    const ids = pickActors(g, 3)
+    assert.equal(new Set(ids).size, 3)
+    for (const a of ids) for (const b of ids) {
+      if (a !== b) assert.ok(titleHops(shortestPath(g, a, b, { edgeOk: castOnly })!) >= 2)
+    }
+  }
 })

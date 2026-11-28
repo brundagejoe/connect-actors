@@ -150,3 +150,41 @@ a { color: inherit; }
   .won .dock { flex: 1; min-height: 0; display: flex; flex-direction: column; }
   .won .result { flex: 0 1 auto; max-height: none; }
 }
+
+/* 3-actor switch in the header */
+.switch { display: inline-flex; align-items: center; gap: 8px; font-size: 13px; color: var(--ink-soft); cursor: pointer; white-space: nowrap; }
+.switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+.switch .track {
+  width: 32px; height: 18px; border-radius: 999px; background: var(--rule-strong); position: relative;
+  transition: background 0.15s;
+}
+.switch .track::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
+  background: #fff; transition: transform 0.15s;
+}
+.switch input:checked + .track { background: var(--accent); }
+.switch input:checked + .track::after { transform: translateX(14px); }
+.switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* Three actors: a row of portraits above a full-width graph (A left, C middle, B right,
+   matching where they're pinned in the graph). */
+.stage.trio { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto 1fr; align-items: stretch; gap: 12px; }
+.trio .graph-card { grid-column: 1 / -1; grid-row: 2; }
+.trio .actor { flex-direction: row; align-items: center; justify-content: flex-start; align-self: center; gap: 12px; }
+.trio .actor-c { justify-content: center; }
+.trio .actor-b { flex-direction: row-reverse; }
+.trio .portrait { width: 60px; height: 80px; flex: none; font-size: 20px; }
+.trio .actor-name { margin: 0; }
+/* Once won, the result needs the room: shrink the portraits. */
+.won .trio .portrait { width: 36px; height: 48px; font-size: 14px; }
+.branch { display: flex; align-items: center; gap: 5px; margin-top: 6px; }
+.branch > .link { font-size: 16px; }
+
+@media (max-width: 700px) {
+  .site-header { gap: 12px; }
+  .wordmark { font-size: 15px; white-space: nowrap; }
+  .trio .actor, .trio .actor-b, .trio .actor-c { flex-direction: column; justify-content: center; text-align: center; gap: 4px; }
+  .trio .portrait { width: 44px; height: 58px; font-size: 16px; }
+  .trio .actor-name { font-size: 13px; }
+  .won .stage.trio { grid-template-rows: auto; }
+}

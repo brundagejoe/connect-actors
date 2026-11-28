@@ -21,6 +21,8 @@ export class ForceLayout {
   private pinned: string[] = []
   /** Preferred x per node, from its hop distance to each pinned actor. */
   private targetX = new Map<string, number>()
+  /** Preferred y per node; only with three or more pinned actors (two sit on one line). */
+  private targetY = new Map<string, number>()
   /** "Temperature": how much nodes still move. Settled below ~0.005. */
   alpha = 1
 
@@ -68,22 +70,44 @@ export class ForceLayout {
   }
 
   /**
-   * Nodes reachable from both actors sit proportionally between them; nodes reachable
-   * from one actor step out from it toward the middle. Keeps chains flowing left-to-right.
+   * Nodes reachable from several actors sit between them, weighted toward the nearer ones (by
+   * hop count); nodes reachable from one actor step out from it toward the middle. Keeps chains
+   * flowing from actor to actor.
    */
   private computeTargets() {
     this.targetX.clear()
-    const [l, r] = this.pinned.map((id) => this.bodies.get(id)!)
-    if (!l || !r) return
-    const [dl, dr] = this.pinned.map((id) => this.hops(id))
+    this.targetY.clear()
+    const pins = this.pinned.map((id) => this.bodies.get(id)!).filter(Boolean)
+    if (pins.length < 2) return
+    const dists = this.pinned.map((id) => this.hops(id))
     const step = this.linkLength * 0.85
-    const mid = (l.x + r.x) / 2
+    const mid = {
+      x: pins.reduce((s, p) => s + p.x, 0) / pins.length,
+      y: pins.reduce((s, p) => s + p.y, 0) / pins.length,
+    }
+    const useY = pins.length > 2
     for (const id of this.bodies.keys()) {
       if (this.pinned.includes(id)) continue
-      const a = dl.get(id), b = dr.get(id)
-      if (a !== undefined && b !== undefined) this.targetX.set(id, l.x + ((r.x - l.x) * a) / (a + b))
-      else if (a !== undefined) this.targetX.set(id, Math.min(mid, l.x + a * step))
-      else if (b !== undefined) this.targetX.set(id, Math.max(mid, r.x - b * step))
+      const reach = pins.flatMap((p, i) => {
+        const d = dists[i].get(id)
+        return d === undefined ? [] : [{ p, d }]
+      })
+      if (!reach.length) continue
+      let tx: number, ty: number
+      if (reach.length > 1) {
+        const w = reach.map(({ d }) => 1 / d)
+        const sum = w.reduce((a, b) => a + b, 0)
+        tx = reach.reduce((s, { p }, i) => s + p.x * w[i], 0) / sum
+        ty = reach.reduce((s, { p }, i) => s + p.y * w[i], 0) / sum
+      } else {
+        const { p, d } = reach[0]
+        const len = Math.hypot(mid.x - p.x, mid.y - p.y) || 1
+        const t = Math.min(1, (d * step) / len)
+        tx = p.x + (mid.x - p.x) * t
+        ty = p.y + (mid.y - p.y) * t
+      }
+      this.targetX.set(id, tx)
+      if (useY) this.targetY.set(id, ty)
     }
   }
 
@@ -152,7 +176,8 @@ export class ForceLayout {
       if (b.pinned) { b.vx = b.vy = 0; continue }
       const tx = this.targetX.get(id)
       b.vx += ((tx ?? this.width / 2) - b.x) * (tx === undefined ? 0.004 : 0.03) * a
-      b.vy += (this.height / 2 - b.y) * 0.01 * a
+      const ty = this.targetY.get(id)
+      b.vy += ((ty ?? this.height / 2) - b.y) * (ty === undefined ? 0.01 : 0.03) * a
       b.vx *= 0.6; b.vy *= 0.6
       b.x = Math.min(this.width - margin, Math.max(margin, b.x + b.vx))
       b.y = Math.min(this.height - margin, Math.max(margin, b.y + b.vy))

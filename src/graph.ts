@@ -141,26 +141,125 @@ export function leadCredits(g: Graph, id: NodeId, top = 5): number {
   return n
 }
 
+const pools = new WeakMap<Graph, Map<number, NodeId[]>>()
+
 /**
- * Pick two well-known actors who aren't co-stars but can be connected through actors only.
- * Candidates are the `poolSize` (500) actors with the most lead roles (top-5 billing). Counting all
- * acting credits instead favors prolific bit-part and stunt performers, and TMDB popularity
+ * The `poolSize` (500) actors with the most lead roles (top-5 billing): who gets dealt. Counting
+ * all acting credits instead favors prolific bit-part and stunt performers, and TMDB popularity
  * tracks what's trending this week.
  */
-export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 500): [NodeId, NodeId] {
-  const actors = [...g.nodes.values()]
-    .filter((n): n is Extract<GraphNode, { kind: 'person' }> => n.kind === 'person' && isActor(g, n.id))
-    .map((n) => ({ ...n, leads: leadCredits(g, n.id), credits: castCredits(g, n.id) }))
-    .sort((x, y) => y.leads - x.leads || y.credits - x.credits || y.pop - x.pop || x.id.localeCompare(y.id))
-    .slice(0, poolSize)
-  for (let i = 0; i < 1000; i++) {
-    const a = actors[Math.floor(rand() * actors.length)]
-    const b = actors[Math.floor(rand() * actors.length)]
-    if (a === b) continue
-    const p = shortestPath(g, a.id, b.id, { edgeOk: castOnly })
-    if (p && titleHops(p) >= 2) return [a.id, b.id]
+export function actorPool(g: Graph, poolSize = 500): NodeId[] {
+  let byGraph = pools.get(g)
+  if (!byGraph) pools.set(g, (byGraph = new Map()))
+  let pool = byGraph.get(poolSize)
+  if (!pool) {
+    pool = [...g.nodes.values()]
+      .filter((n): n is Extract<GraphNode, { kind: 'person' }> => n.kind === 'person' && isActor(g, n.id))
+      .map((n) => ({ ...n, leads: leadCredits(g, n.id), credits: castCredits(g, n.id) }))
+      .sort((x, y) => y.leads - x.leads || y.credits - x.credits || y.pop - x.pop || x.id.localeCompare(y.id))
+      .slice(0, poolSize)
+      .map((n) => n.id)
+    byGraph.set(poolSize, pool)
   }
-  throw new Error('Could not find a suitable pair of actors')
+  return pool
+}
+
+/**
+ * Deal `count` (2 or 3) well-known actors from the pool, no two of them co-stars, every pair
+ * connectable through actors only.
+ */
+export function pickActors(g: Graph, count = 2, rand: () => number = Math.random, poolSize = 500): NodeId[] {
+  const pool = actorPool(g, poolSize)
+  for (let i = 0; i < 1000; i++) {
+    const picked = new Set(Array.from({ length: count }, () => pool[Math.floor(rand() * pool.length)]))
+    if (picked.size < count) continue
+    const ids = [...picked]
+    const ok = ids.every((a, j) => ids.slice(j + 1).every((b) => {
+      const p = shortestPath(g, a, b, { edgeOk: castOnly })
+      return p !== null && titleHops(p) >= 2
+    }))
+    if (ok) return ids
+  }
+  throw new Error(`Could not find ${count} suitable actors`)
+}
+
+export function pickPair(g: Graph, rand: () => number = Math.random, poolSize = 500): [NodeId, NodeId] {
+  return pickActors(g, 2, rand, poolSize) as [NodeId, NodeId]
+}
+
+/**
+ * How a set of actors is joined: a chain between two of them, plus (for a third actor) a branch
+ * from a node on that chain out to them. `branch` is empty when everyone sits on the chain.
+ */
+export interface Connection { main: NodeId[]; branch: NodeId[] }
+
+function bfs(g: Graph, start: NodeId, opts: PathOptions) {
+  const nodeOk = opts.nodeOk ?? (() => true)
+  const edgeOk = opts.edgeOk ?? (() => true)
+  const dist = new Map<NodeId, number>([[start, 0]])
+  const prev = new Map<NodeId, NodeId | null>([[start, null]])
+  const queue = [start]
+  for (let i = 0; i < queue.length; i++) {
+    const cur = queue[i]
+    const d = dist.get(cur)! + 1
+    for (const [nb, edges] of g.adj.get(cur)!) {
+      if (dist.has(nb) || !nodeOk(nb) || !edgeOk(edges)) continue
+      dist.set(nb, d)
+      prev.set(nb, cur)
+      queue.push(nb)
+    }
+  }
+  return { dist, prev }
+}
+
+/**
+ * The smallest tree joining all `ends` (2 or 3 nodes). For three ends the best tree is three
+ * shortest paths out from one meeting node, so we BFS from each end and pick the node with the
+ * smallest total distance.
+ */
+export function connectAll(g: Graph, ends: NodeId[], opts: PathOptions = {}): Connection | null {
+  if (ends.length === 2) {
+    const p = shortestPath(g, ends[0], ends[1], opts)
+    return p && { main: p, branch: [] }
+  }
+  const trees = ends.map((e) => bfs(g, e, opts))
+  let hub: NodeId | null = null
+  let best = Infinity
+  for (const [v, d0] of trees[0].dist) {
+    let sum = d0
+    for (const t of trees.slice(1)) sum += t.dist.get(v) ?? Infinity
+    if (sum < best) { best = sum; hub = v }
+  }
+  if (hub === null) return null
+  // Each leg runs from the hub out to one end.
+  const legs = trees.map((t) => {
+    const leg: NodeId[] = []
+    for (let n: NodeId | null = hub; n !== null; n = t.prev.get(n)!) leg.push(n)
+    return leg
+  })
+  // The two longest legs make the chain (kept in deal order); the shortest is the branch.
+  const byLength = legs.map((_, i) => i).sort((i, j) => legs[j].length - legs[i].length || i - j)
+  const [i, j] = byLength.slice(0, 2).sort((x, y) => x - y)
+  const k = byLength[2]
+  return {
+    main: [...legs[i]].reverse().concat(legs[j].slice(1)),
+    branch: legs[k].length > 1 ? legs[k] : [],
+  }
+}
+
+export const connectionNodes = (c: Connection) => new Set([...c.main, ...c.branch])
+
+/** Number of titles used to join everyone. */
+export function connectionTitles(g: Graph, c: Connection): number {
+  let n = 0
+  for (const id of connectionNodes(c)) if (g.nodes.get(id)!.kind === 'title') n++
+  return n
+}
+
+export function sameConnection(x: Connection | null, y: Connection | null): boolean {
+  if (!x || !y) return false
+  const a = connectionNodes(x), b = connectionNodes(y)
+  return a.size === b.size && [...a].every((id) => b.has(id))
 }
 
 /** The job(s) linking a person and a title, e.g. "Director, Writer". */

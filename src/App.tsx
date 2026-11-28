@@ -3,9 +3,10 @@ import type { Handle } from 'remix/component'
 import { imageUrl } from './dataset.ts'
 import type { Dataset } from './dataset.ts'
 import {
-  castOnly, describeEdge, knownFor, pickPair, search, shortestPath, titleHops, touchesBoard,
+  castOnly, connectAll, connectionTitles, describeEdge, knownFor, pickActors, sameConnection, search,
+  touchesBoard,
 } from './graph.ts'
-import type { Graph, GraphNode, NodeId } from './graph.ts'
+import type { Connection, Graph, GraphNode, NodeId } from './graph.ts'
 import { BoardGraph } from './BoardGraph.tsx'
 
 function label(n: GraphNode): string {
@@ -13,7 +14,7 @@ function label(n: GraphNode): string {
   return n.year ? `${n.name} (${n.year})` : n.name
 }
 
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`
+const plural = (n: number, word: string): string => `${n} ${word}${n === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`
 
 function kindLabel(n: GraphNode): string {
   return n.kind === 'person' ? 'person' : n.type === 'tv' ? 'TV' : 'movie'
@@ -22,12 +23,28 @@ function kindLabel(n: GraphNode): string {
 interface Game {
   /** Increments per game; used as a key so the graph layout resets on restart. */
   n: number
-  a: NodeId
-  b: NodeId
+  /** The dealt actors: two, or three in 3-actor mode. */
+  ends: NodeId[]
   board: Set<NodeId>
-  yourPath: NodeId[] | null
+  /** How the board joins everyone, once it does. */
+  yours: Connection | null
 }
 
+const MODE_KEY = 'connect-actors:count'
+
+function savedCount(): 2 | 3 {
+  try {
+    return localStorage.getItem(MODE_KEY) === '3' ? 3 : 2
+  } catch {
+    return 2
+  }
+}
+
+/** "A", "A and B", "A, B, and C" */
+function listNames(names: string[]): string {
+  if (names.length < 3) return names.join(' and ')
+  return `${names.slice(0, -1).join(', ')}, and ${names[names.length - 1]}`
+}
 
 let gameCount = 0
 
@@ -35,9 +52,11 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
   const { g, data } = handle.props
   const node = (id: NodeId) => g.nodes.get(id)!
 
+  let count = savedCount()
+
   function newGame(): Game {
-    const [a, b] = pickPair(g)
-    return { n: ++gameCount, a, b, board: new Set([a, b]), yourPath: null }
+    const ends = pickActors(g, count)
+    return { n: ++gameCount, ends, board: new Set(ends), yours: null }
   }
 
   let game = newGame()
@@ -49,9 +68,19 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
     handle.update()
   }
 
+  function setCount(next: 2 | 3) {
+    count = next
+    try {
+      localStorage.setItem(MODE_KEY, String(next))
+    } catch {
+      // private mode etc.: the choice just won't stick
+    }
+    start()
+  }
+
   function add(id: NodeId) {
     game.board.add(id)
-    game.yourPath = shortestPath(g, game.a, game.b, { nodeOk: (x) => game.board.has(x) })
+    game.yours = connectAll(g, game.ends, { nodeOk: (x) => game.board.has(x) })
   }
 
   function choose(id: NodeId) {
@@ -60,41 +89,53 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
       message = `${n.name} doesn't connect to anything on the board yet.`
     } else {
       add(id)
-      message = game.yourPath ? '' : `Added ${n.name}.`
+      message = game.yours ? '' : `Added ${n.name}.`
     }
     handle.update()
   }
 
   return () => {
-    const won = game.yourPath !== null
-    const nameA = node(game.a).name
-    const nameB = node(game.b).name
+    const won = game.yours !== null
+    const [a, b, c] = game.ends
+    const trio = c !== undefined // shown A, C, B: left to right, as in the graph
     // One screen, no page scroll: header / prompt / stage (portraits + graph) / dock.
     return (
       <div class={won ? 'app won' : 'app'}>
         <header class="site-header">
           <span class="wordmark">Connect Actors</span>
-          <button type="button" class="pill" mix={on('click', start)}>New pair</button>
+          <label class="switch">
+            <input type="checkbox" role="switch" checked={trio}
+              mix={on('change', (e) => setCount(e.currentTarget.checked ? 3 : 2))} />
+            <span class="track" aria-hidden="true" />
+            3 actors
+          </label>
+          <button type="button" class="pill" mix={on('click', start)}>{trio ? 'New trio' : 'New pair'}</button>
         </header>
 
         <h1 class="hero">
-          <span class="hero-lead">Connect {nameA} to {nameB}</span>{' '}
+          <span class="hero-lead">
+            {trio ? `Connect ${listNames([a, c, b].map((id) => node(id).name))}` : `Connect ${node(a).name} to ${node(b).name}`}
+          </span>{' '}
           through the movies, shows, and people between them.
         </h1>
 
-        <section class="stage">
-          <ActorCard g={g} id={game.a} side="a" />
+        <section class={trio ? 'stage trio' : 'stage'}>
+          <ActorCard g={g} id={a} side="a" />
+          {trio && <ActorCard g={g} id={c} side="c" />}
           <div class="card graph-card">
-            {game.board.size === 2 && (
-              <p class="empty">Name a movie, show, or person connected to either actor.</p>
+            {game.board.size === game.ends.length && (
+              <p class="empty">
+                Name a movie, show, or person connected to {trio ? 'any of the actors' : 'either actor'}.
+              </p>
             )}
-            <BoardGraph key={game.n} g={g} a={game.a} b={game.b} board={game.board} path={game.yourPath} />
+            <BoardGraph key={game.n} g={g} ends={game.ends} board={game.board}
+              paths={game.yours ? [game.yours.main, game.yours.branch] : []} />
             <p class="legend">
               <span class="swatch movie" /> Movie <span class="swatch tv" /> TV
               <span class="swatch person" /> Person
             </p>
           </div>
-          <ActorCard g={g} id={game.b} side="b" />
+          <ActorCard g={g} id={b} side="b" />
         </section>
 
         <div class="dock">
@@ -123,7 +164,7 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
 }
 
 /** An actor: portrait with their name. */
-function ActorCard(handle: Handle<{ g: Graph; id: NodeId; side: 'a' | 'b' }>) {
+function ActorCard(handle: Handle<{ g: Graph; id: NodeId; side: 'a' | 'b' | 'c' }>) {
   return () => {
     const { g, id, side } = handle.props
     const n = g.nodes.get(id)!
@@ -149,51 +190,79 @@ function duplicateNames(g: Graph): Set<string> {
   return dup
 }
 
-interface PathRow { label: string; note?: string; path: NodeId[] | null; sameAs?: string }
+interface ResultRow { label: string; note?: string; conn: Connection | null; sameAs?: string }
 
-/** Your route, then the two reference routes, each on its own labeled row. */
-function resultRows(yours: NodeId[], best: NodeId[], bestActors: NodeId[] | null): PathRow[] {
-  const same = (x: NodeId[] | null, y: NodeId[] | null) => !!x && !!y && x.join() === y.join()
+/** Your connection, then the two reference connections, each on its own labeled row. */
+function resultRows(
+  trio: boolean, yours: Connection, best: Connection, bestActors: Connection | null,
+): ResultRow[] {
   return [
-    { label: 'Your path', path: yours },
+    { label: trio ? 'Your connection' : 'Your path', conn: yours },
     {
-      label: 'Shortest path', note: 'any connection, actors or crew', path: best,
-      sameAs: same(best, yours) ? 'Same as your path.' : undefined,
+      label: 'Shortest', note: 'any connection, actors or crew', conn: best,
+      sameAs: sameConnection(best, yours) ? 'Same as yours.' : undefined,
     },
     {
-      label: 'Shortest path', note: 'actors only', path: bestActors,
-      sameAs: same(bestActors, yours) ? 'Same as your path.' : same(bestActors, best) ? 'Same as above.' : undefined,
+      label: 'Shortest', note: 'actors only', conn: bestActors,
+      sameAs: sameConnection(bestActors, yours) ? 'Same as yours.'
+        : sameConnection(bestActors, best) ? 'Same as above.' : undefined,
     },
   ]
 }
 
 function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>) {
+  // The reference answers search the whole graph; work them out once per game.
+  let solved: { n: number; best: Connection; bestActors: Connection | null } | undefined
   return () => {
     const { g, game } = handle.props
-    const yours = game.yourPath!
-    const best = shortestPath(g, game.a, game.b)!
-    const bestActors = shortestPath(g, game.a, game.b, { edgeOk: castOnly })
-    const rows = resultRows(yours, best, bestActors)
+    if (solved?.n !== game.n) {
+      solved = {
+        n: game.n,
+        best: connectAll(g, game.ends)!,
+        bestActors: connectAll(g, game.ends, { edgeOk: castOnly }),
+      }
+    }
+    const yours = game.yours!
+    const { best, bestActors } = solved
+    const titles = connectionTitles(g, yours)
     return (
       <section class="card result">
         <div class="result-head">
-          <h2 class="result-title">Connected in {plural(titleHops(yours), 'title')}.</h2>
+          <h2 class="result-title">Connected in {plural(titles, 'title')}.</h2>
           <button type="button" class="pill dark" mix={on('click', handle.props.onNewPair)}>Play again</button>
         </div>
-        {titleHops(yours) === titleHops(best) && <p class="result-sub">That's the shortest possible.</p>}
-        {rows.map((row) => (
+        {titles === connectionTitles(g, best) && <p class="result-sub">That's the shortest possible.</p>}
+        {resultRows(game.ends.length > 2, yours, best, bestActors).map((row) => (
           <div class="path-row" key={`${row.label} ${row.note ?? ''}`}>
             <div class="path-tags">
               {row.label}
               {row.note && <span class="hops"> · {row.note}</span>}
-              {row.path && <span class="hops"> ({plural(titleHops(row.path), 'title')})</span>}
+              {row.conn && <span class="hops"> ({plural(connectionTitles(g, row.conn), 'title')})</span>}
             </div>
-            {!row.path ? <p class="same">No connection through actors alone.</p>
+            {!row.conn ? <p class="same">No connection through actors alone.</p>
               : row.sameAs ? <p class="same">{row.sameAs}</p>
-              : <PathChain g={g} path={row.path} />}
+              : <ConnectionChain g={g} conn={row.conn} />}
           </div>
         ))}
       </section>
+    )
+  }
+}
+
+/** The main chain, plus the branch out to a third actor on its own line. */
+function ConnectionChain(handle: Handle<{ g: Graph; conn: Connection }>) {
+  return () => {
+    const { g, conn } = handle.props
+    return (
+      <>
+        <PathChain g={g} path={conn.main} />
+        {conn.branch.length > 0 && (
+          <div class="branch">
+            <span class="link" aria-label="branching from">↳</span>
+            <PathChain g={g} path={conn.branch} />
+          </div>
+        )}
+      </>
     )
   }
 }

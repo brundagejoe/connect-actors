@@ -10,12 +10,12 @@ const linkFor = (along: number) => Math.max(56, Math.min(120, along / 7))
 
 interface Props {
   g: Graph
-  a: NodeId
-  b: NodeId
-  /** Every node on the board, including a and b. */
+  /** The dealt actors (2 or 3), pinned in place. */
+  ends: NodeId[]
+  /** Every node on the board, including the ends. */
   board: Set<NodeId>
-  /** Node ids along the winning path, highlighted when present. */
-  path?: NodeId[] | null
+  /** Chains of node ids that join everyone, highlighted once connected. */
+  paths?: NodeId[][]
 }
 
 const HALO = { stroke: 'var(--card)', 'stroke-width': 3, 'paint-order': 'stroke', 'stroke-linejoin': 'round' } as const
@@ -51,9 +51,13 @@ export function BoardGraph(handle: Handle<Props>) {
 
   function pinEnds(l: ForceLayout) {
     const { along, across } = axes()
+    const [a, b, c] = handle.props.ends
     const inset = Math.min(70, along * 0.1)
-    l.pin(handle.props.a, { x: inset, y: across / 2 })
-    l.pin(handle.props.b, { x: along - inset, y: across / 2 })
+    // Two actors face each other across the middle; a third sits off to the side, between them.
+    const y = c ? across * 0.62 : across / 2
+    l.pin(a, { x: inset, y })
+    l.pin(b, { x: along - inset, y })
+    if (c) l.pin(c, { x: along / 2, y: Math.max(20, Math.min(44, across * 0.12)) })
   }
 
   /** Layout coordinates -> canvas coordinates. */
@@ -114,7 +118,8 @@ export function BoardGraph(handle: Handle<Props>) {
 
   /** Where a node's name goes: beside it when vertical, below it when horizontal. */
   function labelFor(id: NodeId, p: Point) {
-    const { a, b } = handle.props
+    const [a, b, c] = handle.props.ends
+    if (id === c) return { x: p.x + 20, y: p.y + 5, anchor: 'start' as const }
     if (vertical) {
       if (id === a) return { x: p.x, y: p.y - 22, anchor: 'middle' as const }
       if (id === b) return { x: p.x, y: p.y + 32, anchor: 'middle' as const }
@@ -129,13 +134,15 @@ export function BoardGraph(handle: Handle<Props>) {
   }
 
   return () => {
-    const { g, a, b, board, path } = handle.props
+    const { g, ends, board, paths = [] } = handle.props
     const edges = edgesOf()
     layout.setGraph([...board], edges)
     if (!layout.settled) handle.queueTask(animate)
 
     const onPath = new Set<string>()
-    if (path) for (let i = 1; i < path.length; i++) onPath.add([path[i - 1], path[i]].sort().join('|'))
+    for (const path of paths) {
+      for (let i = 1; i < path.length; i++) onPath.add([path[i - 1], path[i]].sort().join('|'))
+    }
 
     return (
       <svg class="board-graph" viewBox={`0 0 ${W} ${H}`} mix={ref(observe)} role="img" aria-label="Your connections">
@@ -158,7 +165,7 @@ export function BoardGraph(handle: Handle<Props>) {
         {[...board].map((id) => {
           const n = g.nodes.get(id)!
           const p = pos(id)
-          const end = id === a || id === b
+          const end = ends.includes(id)
           const l = labelFor(id, p)
           return (
             <g key={id}>
