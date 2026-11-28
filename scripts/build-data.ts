@@ -5,9 +5,9 @@ import { buildDataset, compactDataset, createTmdbClient } from './tmdb.ts'
 
 const api = createTmdbClient({ token: process.env.TMDB_TOKEN, apiKey: process.env.TMDB_API_KEY })
 const started = Date.now()
-// ~6,000 movies (>= ~780 votes) and ~1,000 TV shows (>= ~600 votes), most-voted first.
+// ~8,000 movies (>= ~520 votes) and ~1,000 TV shows (>= ~600 votes), most-voted first.
 const data = compactDataset(await buildDataset(api, {
-  moviePages: Number(process.env.MOVIE_PAGES ?? 300),
+  moviePages: Number(process.env.MOVIE_PAGES ?? 400),
   tvPages: Number(process.env.TV_PAGES ?? 50),
   log: console.log,
 }))
