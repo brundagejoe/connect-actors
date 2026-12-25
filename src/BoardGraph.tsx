@@ -24,6 +24,74 @@ const HALO = { stroke: 'var(--card)', 'stroke-width': 3, 'paint-order': 'stroke'
 
 const short = (s: string, n: number) => (s.length > n ? s.slice(0, n - 1) + '…' : s)
 
+/** Ornament colors for people; the dealt actors are always red. */
+const ORNAMENTS = ['green', 'gold', 'blue', 'purple', 'silver'] as const
+const BAUBLES: Record<string, [string, string, string]> = {
+  red: ['#ff8a8a', '#d42426', '#7d0a12'],
+  green: ['#8be0a4', '#1f9a52', '#0c4d27'],
+  gold: ['#fff1b8', '#f2c14e', '#a87410'],
+  blue: ['#b5d4ff', '#3d7be0', '#173d80'],
+  purple: ['#e2c2ff', '#8c4fd1', '#45207a'],
+  silver: ['#ffffff', '#c3ccd6', '#6d7a88'],
+}
+
+function ornamentColor(id: NodeId): string {
+  let h = 0
+  for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0
+  return ORNAMENTS[Math.abs(h) % ORNAMENTS.length]
+}
+
+/** A glass bauble: shiny ball, gold cap, little hook. */
+function ornament(p: Point, r: number, color: string) {
+  return (
+    <>
+      <circle cx={p.x} cy={p.y - r - 4.5} r={2.2} fill="none" stroke="#a87410" stroke-width={1.2} />
+      <rect x={p.x - r * 0.32} y={p.y - r - 3} width={r * 0.64} height={4} rx={1} fill="#f2c14e" stroke="#a87410" stroke-width={0.6} />
+      <circle cx={p.x} cy={p.y} r={r} fill={`url(#bauble-${color})`} stroke="#3a1a0a" stroke-opacity={0.35} stroke-width={1} />
+      {r > 12 && (
+        <path d={`M${p.x - r} ${p.y} Q${p.x} ${p.y + r * 0.45} ${p.x + r} ${p.y}`}
+          stroke="#f2c14e" stroke-width={2.2} fill="none" stroke-dasharray="1 3" stroke-linecap="round" />
+      )}
+      <ellipse cx={p.x - r * 0.38} cy={p.y - r * 0.4} rx={r * 0.22} ry={r * 0.14} fill="#fff" opacity={0.75}
+        transform={`rotate(-35 ${p.x - r * 0.38} ${p.y - r * 0.4})`} />
+    </>
+  )
+}
+
+/** A wrapped present with a ribbon and bow. */
+function present(p: Point, tv: boolean) {
+  const box = tv ? '#2f6fd0' : '#d42426'
+  const ribbon = tv ? '#ffffff' : '#f2c14e'
+  return (
+    <>
+      <rect x={p.x - 9} y={p.y - 8} width={18} height={17} rx={2} fill={box} stroke="#3a1a0a" stroke-opacity={0.4} stroke-width={1} />
+      <rect x={p.x - 1.75} y={p.y - 8} width={3.5} height={17} fill={ribbon} />
+      <rect x={p.x - 9} y={p.y - 1.25} width={18} height={3.5} fill={ribbon} />
+      <ellipse cx={p.x - 4} cy={p.y - 10.5} rx={4} ry={2.6} fill="none" stroke={ribbon} stroke-width={2}
+        transform={`rotate(-20 ${p.x - 4} ${p.y - 10.5})`} />
+      <ellipse cx={p.x + 4} cy={p.y - 10.5} rx={4} ry={2.6} fill="none" stroke={ribbon} stroke-width={2}
+        transform={`rotate(20 ${p.x + 4} ${p.y - 10.5})`} />
+      <circle cx={p.x} cy={p.y - 9} r={1.8} fill={ribbon} />
+    </>
+  )
+}
+
+/** The tree-topper star, for the person everyone connects through. */
+function star(p: Point, r: number) {
+  const pts: string[] = []
+  for (let i = 0; i < 10; i++) {
+    const a = -Math.PI / 2 + (i * Math.PI) / 5
+    const rr = i % 2 ? r * 0.45 : r
+    pts.push(`${(p.x + rr * Math.cos(a)).toFixed(1)},${(p.y + rr * Math.sin(a)).toFixed(1)}`)
+  }
+  return (
+    <>
+      <circle cx={p.x} cy={p.y} r={r * 1.3} fill="url(#star-glow)" />
+      <polygon points={pts.join(' ')} fill="#f2c14e" stroke="#a87410" stroke-width={1.2} stroke-linejoin="round" />
+    </>
+  )
+}
+
 /**
  * SVG graph of the player's board, laid out with a small force simulation.
  *
@@ -59,7 +127,7 @@ export function BoardGraph(handle: Handle<Props>) {
     const y = c ? across * 0.62 : across / 2
     l.pin(a, { x: inset, y })
     l.pin(b, { x: along - inset, y })
-    if (c) l.pin(c, { x: along / 2, y: Math.max(20, Math.min(44, across * 0.12)) })
+    if (c) l.pin(c, { x: along / 2, y: Math.max(30, Math.min(48, across * 0.13)) })
     const { hub } = handle.props
     if (hub) l.pin(hub, { x: along / 2, y: c ? across * 0.42 : across / 2 })
   }
@@ -130,15 +198,15 @@ export function BoardGraph(handle: Handle<Props>) {
         : { x: p.x, y: p.y + 32, anchor: 'middle' as const }
     }
     if (vertical) {
-      if (id === a) return { x: p.x, y: p.y - 22, anchor: 'middle' as const }
+      if (id === a) return { x: p.x, y: p.y - 30, anchor: 'middle' as const }
       if (id === b) return { x: p.x + 22, y: p.y + 5, anchor: 'start' as const } // clear of the legend
       // Names sit on whichever side of the centre line has more room.
       const right = p.x <= W / 2
       return { x: p.x + (right ? 14 : -14), y: p.y + 4, anchor: right ? ('start' as const) : ('end' as const) }
     }
     // Actors sit near the edges: label above the dot (clear of the chain), growing inward.
-    if (id === a) return { x: p.x - 14, y: p.y - 22, anchor: 'start' as const }
-    if (id === b) return { x: p.x + 14, y: p.y - 22, anchor: 'end' as const }
+    if (id === a) return { x: p.x - 14, y: p.y - 30, anchor: 'start' as const }
+    if (id === b) return { x: p.x + 14, y: p.y - 30, anchor: 'end' as const }
     // Near the sides, grow the name inward so it isn't cut off.
     if (p.x < 70) return { x: p.x - 10, y: p.y + 24, anchor: 'start' as const }
     if (p.x > W - 70) return { x: p.x + 10, y: p.y + 24, anchor: 'end' as const }
@@ -158,6 +226,19 @@ export function BoardGraph(handle: Handle<Props>) {
 
     return (
       <svg class="board-graph" viewBox={`0 0 ${W} ${H}`} mix={ref(observe)} role="img" aria-label="Your connections">
+        <defs>
+          {Object.entries(BAUBLES).map(([name, [light, mid, dark]]) => (
+            <radialGradient id={`bauble-${name}`} cx="35%" cy="30%" r="75%">
+              <stop offset="0%" stop-color={light} />
+              <stop offset="45%" stop-color={mid} />
+              <stop offset="100%" stop-color={dark} />
+            </radialGradient>
+          ))}
+          <radialGradient id="star-glow">
+            <stop offset="0%" stop-color="#fff3b0" stop-opacity="0.9" />
+            <stop offset="100%" stop-color="#fff3b0" stop-opacity="0" />
+          </radialGradient>
+        </defs>
         {edges.map(([x, y]) => {
           const p = pos(x)
           const q = pos(y)
@@ -165,8 +246,16 @@ export function BoardGraph(handle: Handle<Props>) {
           const hot = onPath.has([x, y].sort().join('|'))
           return (
             <g key={`${x}|${y}`}>
-              <line x1={p.x} y1={p.y} x2={q.x} y2={q.y}
-                stroke={hot ? 'var(--accent)' : 'var(--rule-strong)'} stroke-width={hot ? 3.5 : 1.5} />
+              {hot ? (
+                <>
+                  <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#d42426" stroke-width={6} stroke-linecap="round" />
+                  <line class="candy-cane" x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="#fff" stroke-width={6}
+                    stroke-dasharray="5 6" />
+                </>
+              ) : (
+                <line x1={p.x} y1={p.y} x2={q.x} y2={q.y} stroke="var(--garland)" stroke-width={1.75}
+                  stroke-dasharray="6 3" />
+              )}
               {job !== 'Actor' && (
                 <text x={(p.x + q.x) / 2} y={(p.y + q.y) / 2 - 4} font-size="10"
                   text-anchor="middle" fill="var(--muted)" {...HALO}>{job}</text>
@@ -183,13 +272,10 @@ export function BoardGraph(handle: Handle<Props>) {
           return (
             <g key={id}>
               <title>{n.name}</title>
-              {n.kind === 'person' ? (
-                <circle cx={p.x} cy={p.y} r={end ? 14 : 9}
-                  fill={isHub ? 'var(--accent)' : end ? 'var(--end)' : 'var(--person)'} stroke="var(--ink)" stroke-width={1} />
-              ) : (
-                <rect x={p.x - 9} y={p.y - 9} width={18} height={18} rx={3}
-                  fill={n.type === 'tv' ? 'var(--tv)' : 'var(--movie)'} stroke="var(--ink)" stroke-width={1} />
-              )}
+              {n.kind === 'title' ? present(p, n.type === 'tv')
+                : isHub ? star(p, 17)
+                : end ? ornament(p, 14, 'red')
+                : ornament(p, 9, ornamentColor(id))}
               <text x={l.x} y={l.y} text-anchor={l.anchor} font-size={end ? 13 : 11}
                 font-weight={end ? 600 : 400} fill="var(--ink)" {...HALO}>
                 {short(n.name, vertical ? 18 : 24)}
