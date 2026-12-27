@@ -8,7 +8,6 @@ import {
 } from './graph.ts'
 import type { Connection, Graph, GraphNode, NodeId } from './graph.ts'
 import { BoardGraph } from './BoardGraph.tsx'
-import { Celebration, Lights, SantaHat, Sleigh, Snow, Snowman, Tree } from './christmas.tsx'
 
 function label(n: GraphNode): string {
   if (n.kind === 'person') return n.name
@@ -137,15 +136,8 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
     // One screen, no page scroll: header / prompt / stage (portraits + graph) / dock.
     return (
       <div class={won ? 'app won' : 'app'}>
-        <Snow />
-        <Lights />
-        <Sleigh />
-        {won && <Celebration key={game.n} round={game.n} />}
         <header class="site-header">
-          <span class="wordmark">
-            <span class="hat-letter">C<SantaHat class="wordmark-hat" /></span>onnect Actors
-            <span class="edition">Christmas Edition</span>
-          </span>
+          <span class="wordmark">Connect Actors</span>
           <div class="modes">
             {through ? (
               <button type="button" class="pill through on" aria-label={`Stop requiring ${through.name}`}
@@ -175,20 +167,16 @@ export function App(handle: Handle<{ data: Dataset; g: Graph }>) {
           </span>{' '}
           {through ? (
             <>through <span class="hero-lead hub-name">{through.name}</span>.</>
-          ) : 'through the movies, shows, and people between them.'}{' '}
-          <span class="hero-tree" aria-hidden="true">🎄</span>
+          ) : 'through the movies, shows, and people between them.'}
         </h1>
 
         <section class={trio ? 'stage trio' : 'stage'}>
           <ActorCard g={g} id={a} side="a" />
           {trio && <ActorCard g={g} id={c} side="c" />}
           <div class="card graph-card">
-            <Tree />
-            <Snowman />
             {game.board.size === people(game).length && (
               <p class="empty">
-                Name a movie, show, or person connected to {trio || through ? 'anyone on the board' : 'either actor'},
-                and start trimming the tree.
+                Name a movie, show, or person connected to {trio || through ? 'anyone on the board' : 'either actor'}.
               </p>
             )}
             <BoardGraph key={game.n} g={g} ends={game.ends} hub={game.hub} board={game.board}
@@ -244,10 +232,7 @@ function ActorCard(handle: Handle<{ g: Graph; id: NodeId; side: 'a' | 'b' | 'c' 
     const initials = n.name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('')
     return (
       <figure class={`actor actor-${side}`}>
-        <div class="portrait-wrap">
-          {src ? <img class="portrait" src={src} alt="" /> : <div class="portrait">{initials}</div>}
-          <SantaHat class="portrait-hat" />
-        </div>
+        {src ? <img class="portrait" src={src} alt="" /> : <div class="portrait">{initials}</div>}
         <figcaption class="actor-name">{n.name}</figcaption>
       </figure>
     )
@@ -303,10 +288,10 @@ function Result(handle: Handle<{ g: Graph; game: Game; onNewPair: () => void }>)
     return (
       <section class="card result">
         <div class="result-head">
-          <h2 class="result-title">Ho ho ho! Connected in {plural(titles, 'title')}.</h2>
-          <button type="button" class="pill dark" mix={on('click', handle.props.onNewPair)}>Unwrap another 🎁</button>
+          <h2 class="result-title">Connected in {plural(titles, 'title')}.</h2>
+          <button type="button" class="pill dark" mix={on('click', handle.props.onNewPair)}>Play again</button>
         </div>
-        {titles === connectionTitles(g, best) && <p class="result-sub">That's the shortest possible. Straight down the chimney!</p>}
+        {titles === connectionTitles(g, best) && <p class="result-sub">That's the shortest possible.</p>}
         {resultRows(people(game).length > 2, yours, best, bestActors).map((row) => (
           <div class="path-row" key={`${row.label} ${row.note ?? ''}`}>
             <div class="path-tags">
